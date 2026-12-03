@@ -3,8 +3,8 @@
 # desktop: with apt on the Ubuntu runtime, or pacman on DroidDeck's older Arch Linux one. Started once by
 # droiddeck-desktop when LXQt was chosen but isn't installed.
 # The desktop itself, then the extras one by one, so a name a release lacks doesn't stop the rest
-packages=(labwc lxqt-panel pcmanfm-qt qterminal lxqt-qtplugin lxqt-themes)
-extras=(lxqt-config lxqt-runner lxqt-menu-data featherpad swaybg wlr-randr wayland-utils papirus-icon-theme)
+packages=(labwc lxqt-panel pcmanfm-qt qterminal lxqt-qtplugin lxqt-themes yaru-theme-icon)
+extras=(lxqt-config lxqt-runner lxqt-menu-data featherpad swaybg wlr-randr wayland-utils papirus-icon-theme yaru-theme-gtk)
 rm -f "$HOME/.config/autostart/rossdesk-install-lxqt.desktop"
 echo "RossDesk: installing the LXQt desktop."
 echo "You chose LXQt at sign-in, but it isn't installed yet, so this time you're on KDE Plasma."
