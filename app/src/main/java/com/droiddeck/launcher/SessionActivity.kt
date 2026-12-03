@@ -3658,6 +3658,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }, "session-end-hint").start()
     }
 
+    // RossDesk: Android's home screen, unless this app is the home screen (then it would only open the desktop again).
+    private fun leaveToAndroidHome() {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val target = runCatching { packageManager.resolveActivity(home, 0)?.activityInfo?.packageName }.getOrNull()
+        if (target == null || target == packageName) return
+        runCatching { startActivity(home) }
+    }
+
     // recreate() keeps this window, and Compose content added to it afterwards never recomposes, so the
     // loading screen of the next session stays up over a running session. A new instance gets its own window.
     // This instance finishes first because the activity is singleTask and would otherwise take the intent itself.
@@ -3670,6 +3678,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun showEnded(status: Int, hint: EndHint?) {
         if (status == 0 && hint?.evenOnSuccess != true) {
+            // RossDesk: the desktop logged out cleanly: back to Android's own home screen, not this app's
+            if (SessionState.mode == SessionService.MODE_DESKTOP) leaveToAndroidHome()
             finish()
             return
         }

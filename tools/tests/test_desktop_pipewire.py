@@ -42,7 +42,7 @@ pipewire() {
         stop = DESKTOP.index(HELPER + ' stop')
         self.assertLess(start, plasma)
         self.assertLess(plasma, stop)
-        self.assertLess(stop, DESKTOP.index('droiddeck-steam-launch bigpicture'))
+        self.assertLess(stop, DESKTOP.index('exit $rc'))  # RossDesk: no Steam restart after the desktop
 
     def test_steam_session_keeps_its_pipewire_startup(self):
         self.assertEqual(1, SESSION.count(HELPER + ' start'))

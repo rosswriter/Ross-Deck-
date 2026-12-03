@@ -1624,9 +1624,11 @@ object SessionPrefs {
     const val STARTUP_STEAM = "steam"
     const val STARTUP_DESKTOP = "desktop"
 
+    // RossDesk: the app opens to the Linux desktop unless "Open at launch" is set to nothing, and Steam is never
+    // started by itself (a setting of Steam, kept from DroidDeck, opens the desktop too).
     fun startupSession(context: Context): String {
         val p = prefs(context)
-        return p.getString("startupSession", null) ?: if (p.getBoolean("runSteamAtStartup", false)) STARTUP_STEAM else STARTUP_OFF
+        return if (p.getString("startupSession", null) == STARTUP_OFF) STARTUP_OFF else STARTUP_DESKTOP
     }
 
     fun setStartupSession(context: Context, id: String) {

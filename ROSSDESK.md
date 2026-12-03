@@ -16,6 +16,15 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
    announcement workflows need DroidDeck's own keys, so they are kept for reference in `.github/upstream-workflows/`
    and do not run here. The build's check of DroidDeck's contribution policy (no AI-assisted commits) is not run
    either: changes here are made with Claude's help and say so, and are not offered back to DroidDeck.
+3. Steam stays out of the way:
+   - Steam is never started by itself. "Open at launch" offers only Never or Desktop, and is Desktop unless you set
+     it to Never (an old setting of Steam opens the desktop too). Steam still runs when you choose it.
+   - Leaving the desktop never starts Steam's Big Picture ("gaming mode"), however the desktop ended.
+   - The desktop's "Return to Gaming Mode" and Steam icons are gone; a "Leave the Desktop" icon logs out instead.
+   - When the desktop logs out cleanly, you land on Android's home screen.
+4. The app is called RossDesk and every push to `main` publishes it as a release, `RossDesk.apk`, under its own
+   package name (`com.rossdesk.launcher`), so it installs beside DroidDeck rather than over it. Its Linux files are
+   its own too: it downloads and sets up the desktop afresh on first start.
 
 ## Licence
 

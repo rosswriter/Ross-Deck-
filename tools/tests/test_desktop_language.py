@@ -11,7 +11,7 @@ def read(path):
 
 
 BUILD = ROOT / 'tools/desktop-kde/build.sh'
-WORKFLOW = ROOT / '.github/workflows/build-desktop-kde.yml'
+WORKFLOW = ROOT / '.github/upstream-workflows/build-desktop-kde.yml'  # RossDesk: kept there, not run
 
 
 class DesktopLanguageBuildTest(unittest.TestCase):

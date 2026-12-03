@@ -13,7 +13,8 @@ class XboxBuildSourceTest(unittest.TestCase):
             self.fail('PyYAML is required to execute workflow steps')
         workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
         jobs = yaml.safe_load((workflows / 'build.yml').read_text())['jobs']
-        unit_jobs = yaml.safe_load((workflows / 'unit-tests.yml').read_text())['jobs']
+        # RossDesk: unit-tests.yml is kept, unrun, in .github/upstream-workflows
+        unit_jobs = yaml.safe_load((workflows.parent / 'upstream-workflows/unit-tests.yml').read_text())['jobs']
         jobs.update(unit_jobs)
         step = lambda job, name: next(s['run'] for s in jobs[job]['steps'] if s.get('name') == name)
         with tempfile.TemporaryDirectory() as directory:

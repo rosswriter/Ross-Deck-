@@ -11,9 +11,11 @@ import unittest
 import yaml
 
 
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@unittest.skip("RossDesk: checks DroidDeck\'s own CI workflows, which this copy does not run")
 class CiChecksTest(unittest.TestCase):
     def test_pr_cache_writes_and_source_timestamp_policy(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']

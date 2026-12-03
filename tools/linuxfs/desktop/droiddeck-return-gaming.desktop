@@ -1,9 +1,8 @@
 [Desktop Entry]
-Name=Return to Gaming Mode
-Comment=Log out of the desktop and go back to Steam
-Exec=sh -c ": > /run/droiddeck/return-gaming; dbus-send --session --print-reply --type=method_call --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout >/dev/null || rm -f /run/droiddeck/return-gaming"
-Icon=steamdeck-gaming-return
+Name=Leave the Desktop
+Comment=Log out of the desktop and go back to Android's home screen
+Exec=dbus-send --session --print-reply --type=method_call --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout
+Icon=system-log-out
 Terminal=false
 Type=Application
 StartupNotify=false
-NoDisplay=true

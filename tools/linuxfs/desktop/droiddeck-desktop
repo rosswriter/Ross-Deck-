@@ -165,12 +165,18 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 desktop_dir=$(xdg-user-dir DESKTOP 2>/dev/null); [ -n "$desktop_dir" ] && [ "$desktop_dir" != "$HOME" ] || desktop_dir=$HOME/Desktop
 if [ ! -e "$HOME/.config/droiddeck-desktop-icons" ]; then
   mkdir -p "$desktop_dir" "$HOME/.config"
-  cp -f /usr/share/applications/droiddeck-return-gaming.desktop "$desktop_dir/Return.desktop" 2>/dev/null
-  cp -f /usr/share/applications/steamdeck-steam.desktop "$desktop_dir/steam.desktop" 2>/dev/null
-  chmod +x "$desktop_dir"/*.desktop 2>/dev/null
   touch "$HOME/.config/droiddeck-desktop-icons"
 fi
-[ -f "$desktop_dir/Return.desktop" ] && cp -f /usr/share/applications/droiddeck-return-gaming.desktop "$desktop_dir/Return.desktop" 2>/dev/null
+# RossDesk: no "Return to Gaming Mode" or Steam on the desktop; a "Leave the Desktop" icon instead (it logs out, and
+# the app goes back to Android's home screen)
+rm -f "$desktop_dir/Return.desktop"
+if [ -f "$desktop_dir/steam.desktop" ] && cmp -s "$desktop_dir/steam.desktop" /usr/share/applications/steamdeck-steam.desktop; then
+  rm -f "$desktop_dir/steam.desktop"
+fi
+if [ -d "$desktop_dir" ]; then
+  cp -f /usr/share/applications/droiddeck-return-gaming.desktop "$desktop_dir/Leave.desktop" 2>/dev/null
+  chmod +x "$desktop_dir/Leave.desktop" 2>/dev/null
+fi
 if command -v flatpak >/dev/null 2>&1 && [ ! -d /var/lib/pacman ]; then
   FLATPAK_BWRAP=/usr/local/bin/droiddeck-bwrap flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 &
 fi
@@ -250,9 +256,6 @@ $as_user dbus-run-session -- startplasma-wayland
 rc=$?
 /usr/local/bin/droiddeck-pipewire stop
 echo "== droiddeck-desktop: Plasma ended ($rc)"
-if [ "$rc" -eq 0 ] && [ -z "${DD_BOTTOM_DESKTOP:-}" ] && [ -e "$return_gaming" ]; then
-  rm -f "$return_gaming"
-  /usr/local/bin/droiddeck-steam-launch bigpicture
-  sleep 30
-fi
+# RossDesk: leaving the desktop never starts Steam
+rm -f "$return_gaming"
 exit $rc

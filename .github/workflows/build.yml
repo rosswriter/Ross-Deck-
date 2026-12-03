@@ -761,6 +761,72 @@ jobs:
           APK_OUTCOME: ${{ steps.apk-upload.outcome }}
         run: bash tools/release/report-build.sh
 
+  rossdesk:
+    # RossDesk: the same app under its own package name, so it installs beside DroidDeck, published as a release
+    needs: [build]
+    name: RossDesk APK
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools/release
+            keystore
+      - uses: actions/download-artifact@v4
+        with:
+          name: droiddeck-apk
+          path: in
+      - name: Make the RossDesk copy (its own package, installs beside DroidDeck)
+        run: |
+          set -euo pipefail
+          APK=$(find in -name '*.apk' | head -1)
+          TOOLS=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -type d | sort -V | tail -1)
+          P=com.droiddeck.launcher pkg=com.rossdesk.launcher
+          mkdir -p rossdesk
+          python3 tools/release/axml_rename.py "$APK" /tmp/renamed.apk \
+            "$P=$pkg" "$P.androidx-startup=$pkg.androidx-startup" "$P.logs=$pkg.logs" \
+            "$P.pairingguide=$pkg.pairingguide" "$P.devicecode=$pkg.devicecode" "$P.pin=$pkg.pin" \
+            "$P.documents=$pkg.documents" "$P.home=$pkg.home" "$P.agent=$pkg.agent" "$P.agentchat=$pkg.agentchat" \
+            "$P.vr_recovery=$pkg.vr_recovery" "$P.dualscreen=$pkg.dualscreen" "$P.typing=$pkg.typing" "$P.keeptop=$pkg.keeptop" \
+            "$P.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION=$pkg.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+          got=$("$TOOLS/aapt" dump badging /tmp/renamed.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          [ "$got" = "$pkg" ] || { echo "::error::the renamed apk says package '$got'"; exit 1; }
+          if "$TOOLS/aapt" dump xmltree /tmp/renamed.apk AndroidManifest.xml | grep -E 'android:(authorities|taskAffinity)' | grep -F "\"$P."; then
+            echo "::error::the manifest still names $P in an authority or task"; exit 1
+          fi
+          "$TOOLS/zipalign" -p -f 4 /tmp/renamed.apk /tmp/aligned.apk
+          "$TOOLS/apksigner" sign \
+            --ks keystore/testkey.p12 --ks-type PKCS12 --ks-pass pass:android \
+            --ks-key-alias testkey --key-pass pass:android \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out rossdesk/RossDesk.apk /tmp/aligned.apk
+          rm -f rossdesk/RossDesk.apk.idsig
+          "$TOOLS/apksigner" verify rossdesk/RossDesk.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rossdesk-apk
+          path: rossdesk/RossDesk.apk
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+          overwrite: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="build-${GITHUB_RUN_NUMBER}"
+          short=${GITHUB_SHA::7}
+          gh release create "$tag" rossdesk/RossDesk.apk --target "$GITHUB_SHA" --latest \
+            --title "RossDesk build ${GITHUB_RUN_NUMBER} (${short})" \
+            --notes "RossDesk built from commit ${GITHUB_SHA}. Installs beside DroidDeck as its own app (com.rossdesk.launcher), signed with the Android test key."
+
   store-tests:
     name: Store engines host tests
     needs: source
