@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""RossDesk: the tablet's own storage in the signed-in user's file managers. DroidDeck binds Android's shared storage
+at /root/Storage; for a user signed in with a home of their own this links ~/Storage to it and adds Android's main
+folders to the places (Dolphin's side panel) and the GTK bookmarks (PCManFM-Qt's). Places added here are marked and
+refreshed each session; any the user made themselves are left alone. Run by droiddeck-desktop as the desktop starts."""
+import os
+import runpy
+import sys
+from pathlib import Path
+
+STORAGE = Path(os.environ.get("ROSSDESK_STORAGE", "/root/Storage"))
+FOLDERS = [("", "Tablet"), ("Documents", "Tablet Documents"), ("Download", "Tablet Downloads"),
+           ("Pictures", "Tablet Pictures"), ("DCIM", "Tablet Camera"), ("Music", "Tablet Music"),
+           ("Movies", "Tablet Videos")]
+MARK = "RossDeskAndroidFolder"
+
+
+def places():
+    found = {}
+    if not STORAGE.is_dir():
+        return found
+    try:
+        next(os.scandir(STORAGE), None)
+    except OSError:
+        return found
+    for sub, label in FOLDERS:
+        path = STORAGE / sub if sub else STORAGE
+        if path.is_dir():
+            found[path.as_uri()] = label
+    return found
+
+
+def gtk_bookmarks(path, found):
+    original = path.read_text(errors="surrogateescape") if path.is_file() else ""
+    ours = {uri for uri in found}
+    prefix = STORAGE.as_uri()
+    keep = [line for line in original.splitlines()
+            if not (line.split(" ", 1)[0].startswith(prefix) and line.rstrip().endswith("​"))]
+    present = {line.split(" ", 1)[0] for line in keep}
+    # a zero-width space at the end marks our lines, so they can be refreshed without touching the user's own
+    keep += [uri + " " + label + "​" for uri, label in found.items() if uri not in present]
+    content = "\n".join(keep) + ("\n" if keep else "")
+    if content != original:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, errors="surrogateescape")
+
+
+def main():
+    home = Path.home()
+    link = home / "Storage"
+    if home != Path("/root") and not link.exists() and not link.is_symlink() and STORAGE.is_dir():
+        link.symlink_to(STORAGE)
+    found = places()
+    data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    helper = runpy.run_path(os.environ.get("ROSSDESK_BOOKMARKS", "/usr/local/bin/droiddeck-desktop-bookmarks"))
+    helper["update_places"](data / "user-places.xbel", found, MARK, "folder-android", "rossdesk-android-")
+    gtk_bookmarks(config / "gtk-3.0/bookmarks", found)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:  # never stop the desktop for this
+        print("== rossdesk-android-places: " + str(error), file=sys.stderr)

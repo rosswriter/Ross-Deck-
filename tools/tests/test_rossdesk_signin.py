@@ -50,6 +50,26 @@ class AccountTest(unittest.TestCase):
                 self.assertFalse((Path(tmp) / "home").exists(), name)
 
 
+class AndroidPlacesTest(unittest.TestCase):
+    def test_storage_link_and_places_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            for d in ["Storage/Documents", "Storage/Download", "home/.config/gtk-3.0"]:
+                (top / d).mkdir(parents=True)
+            (top / "home/.config/gtk-3.0/bookmarks").write_text("file:///work Work\n")
+            env = dict(os.environ, HOME=str(top / "home"), XDG_DATA_HOME=str(top / "home/.local/share"),
+                       XDG_CONFIG_HOME=str(top / "home/.config"), ROSSDESK_STORAGE=str(top / "Storage"),
+                       ROSSDESK_BOOKMARKS=str(ROOT / "tools/linuxfs/overlay/usr/local/bin/droiddeck-desktop-bookmarks"))
+            for _ in range(2):
+                subprocess.run(["python3", str(DESKTOP / "rossdesk-android-places")], env=env, check=True)
+            self.assertEqual(os.readlink(top / "home/Storage"), str(top / "Storage"))
+            marks = (top / "home/.config/gtk-3.0/bookmarks").read_text().splitlines()
+            self.assertEqual(marks[0], "file:///work Work")
+            self.assertEqual(len(marks), 4)
+            places = (top / "home/.local/share/user-places.xbel").read_text()
+            self.assertEqual(places.count("<title>Tablet Documents</title>"), 1)
+
+
 class DesktopChoiceTest(unittest.TestCase):
     def test_the_script_switches_home_for_a_named_user(self):
         self.assertIn('login_user=${DD_LOGIN_USER:-root}', SCRIPT)
@@ -65,7 +85,7 @@ class DesktopChoiceTest(unittest.TestCase):
 
     def test_the_app_stages_the_new_files(self):
         source = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionFiles.kt").read_text()
-        for name in ["rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-leave"]:
+        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-leave"]:
             self.assertIn(f'"usr/local/bin/{name}" to "usr/local/bin/{name}"', source)
             self.assertTrue((DESKTOP / name).is_file())
         for name in ["autostart", "rc.xml", "panel.conf", "lxqt.conf"]:

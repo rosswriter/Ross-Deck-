@@ -37,6 +37,8 @@ if [ "$login_user" != root ]; then
     export XDG_CONFIG_HOME=$login_home/.config XDG_DATA_HOME=$login_home/.local/share XDG_CACHE_HOME=$login_home/.cache
     cd "$HOME" 2>/dev/null || true
     /usr/local/bin/droiddeck-desktop-bookmarks >/dev/null 2>&1 || true
+    # the tablet's own storage (DroidDeck's /root/Storage): ~/Storage, and its folders in the file managers' places
+    /usr/local/bin/rossdesk-android-places || true
     echo "== droiddeck-desktop: signed in as $login_user ($login_home)"
   else
     echo "== droiddeck-desktop: couldn't make a home for $login_user; the desktop uses /root"

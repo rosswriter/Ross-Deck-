@@ -42,6 +42,7 @@ object SessionFiles {
         "etc/xdg/fastfetch/config.jsonc" to "etc/xdg/fastfetch/config.jsonc",
         // RossDesk: the signed-in user's own home, and the LXQt desktop
         "usr/local/bin/rossdesk-account" to "usr/local/bin/rossdesk-account",
+        "usr/local/bin/rossdesk-android-places" to "usr/local/bin/rossdesk-android-places",
         "usr/local/bin/rossdesk-lxqt" to "usr/local/bin/rossdesk-lxqt",
         "usr/local/bin/rossdesk-install-lxqt" to "usr/local/bin/rossdesk-install-lxqt",
         "usr/local/bin/rossdesk-leave" to "usr/local/bin/rossdesk-leave",
