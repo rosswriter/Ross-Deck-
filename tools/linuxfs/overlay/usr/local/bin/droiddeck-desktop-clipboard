@@ -9,6 +9,11 @@ if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -x /usr/local/bin/droiddeck-text-input ]; th
   /usr/local/bin/droiddeck-text-input "$DD_LAUNCH_DIR/text-input.sock" &
   children+=("$!")
 fi
+# RossDesk: and the desktop's clipboard back to Android's
+if [ -n "${DD_ANDROID_CLIPBOARD:-}" ] && [ -x /usr/local/bin/rossdesk-clipboard-out ]; then
+  /usr/local/bin/rossdesk-clipboard-out &
+  children+=("$!")
+fi
 [ "${#children[@]}" -gt 0 ] || exit 0
 trap 'kill "${children[@]}" 2>/dev/null' EXIT
 trap 'exit 0' TERM INT

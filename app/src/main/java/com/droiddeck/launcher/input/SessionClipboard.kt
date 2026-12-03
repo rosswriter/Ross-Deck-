@@ -3,6 +3,7 @@ package com.droiddeck.launcher.input
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
@@ -45,6 +46,34 @@ class SessionClipboard(context: Context, private val hasFocus: () -> Boolean) {
         }
     }
 
+    // RossDesk: what Linux copies, written by rossdesk-clipboard-out beside hostFile (KDE's and LXQt's window managers
+    // don't pass their clipboard to the app's compositor, so guestListener never hears of it)
+    private val guestFile = File(context.filesDir, "session/guest-clipboard")
+    @Suppress("DEPRECATION")
+    private val guestObserver = object : FileObserver(guestFile.parentFile!!.path, FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) {
+        override fun onEvent(event: Int, path: String?) {
+            if (path != guestFile.name) return
+            val text = try {
+                guestFile.takeIf { it.length() in 1L..1_048_576L }?.readText(Charsets.UTF_8)
+            } catch (e: IOException) { null } ?: return
+            handler.post { fromGuest(text) }
+        }
+    }
+
+    private fun fromGuest(text: String) {
+        if (!active) return
+        val current = try { clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() } catch (e: Exception) { null }
+        if (current == text || text == shared) return
+        shared = text
+        published = true
+        echo = text
+        try {
+            clipboard.setPrimaryClip(ClipData.newPlainText("RossDesk", text))
+        } catch (e: Exception) {
+            Log.w("SessionClipboard", "Could not pass the desktop's clipboard to Android", e)
+        }
+    }
+
     private val captureTimeout = Runnable {
         val taken = capture ?: return@Runnable
         capture = null
@@ -65,6 +94,8 @@ class SessionClipboard(context: Context, private val hasFocus: () -> Boolean) {
         active = true
         clipboard.addPrimaryClipChangedListener(androidListener)
         WaylandCompositor.setClipboardListener(guestListener)
+        guestFile.parentFile?.mkdirs()
+        guestObserver.startWatching()
         refresh()
     }
 
@@ -74,6 +105,7 @@ class SessionClipboard(context: Context, private val hasFocus: () -> Boolean) {
         handler.removeCallbacks(captureTimeout)
         capture?.let { capture = null; it(null) }
         clipboard.removePrimaryClipChangedListener(androidListener)
+        guestObserver.stopWatching()
         WaylandCompositor.clearClipboardListener(guestListener)
         handler.removeCallbacksAndMessages(null)
     }

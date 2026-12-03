@@ -85,7 +85,7 @@ class DesktopChoiceTest(unittest.TestCase):
 
     def test_the_app_stages_the_new_files(self):
         source = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionFiles.kt").read_text()
-        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-leave"]:
+        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-clipboard-out", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-leave"]:
             self.assertIn(f'"usr/local/bin/{name}" to "usr/local/bin/{name}"', source)
             self.assertTrue((DESKTOP / name).is_file())
         for name in ["autostart", "rc.xml", "panel.conf", "lxqt.conf"]:
@@ -110,6 +110,21 @@ class DesktopChoiceTest(unittest.TestCase):
         autostart = (DESKTOP / "lxqt/autostart").read_text()
         self.assertIn("/usr/local/bin/droiddeck-desktop-clipboard", autostart)
         self.assertIn("lxqt-panel", autostart)
+
+    def test_desktop_clipboard_goes_back_to_android(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, DD_ANDROID_CLIPBOARD=str(Path(tmp, "android-clipboard")))
+            out = Path(tmp, "guest-clipboard")
+            subprocess.run(["bash", str(DESKTOP / "rossdesk-clipboard-out"), "--write"], input="héllo\nworld",
+                           env=env, text=True, check=True)
+            self.assertEqual(out.read_text(), "héllo\nworld")
+            subprocess.run(["bash", str(DESKTOP / "rossdesk-clipboard-out"), "--write"], input="", env=env, text=True, check=True)
+            self.assertEqual(out.read_text(), "héllo\nworld")  # an empty copy changes nothing
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["guest-clipboard"])
+        starter = (ROOT / "tools/linuxfs/overlay/usr/local/bin/droiddeck-desktop-clipboard").read_text()
+        self.assertIn("/usr/local/bin/rossdesk-clipboard-out &", starter)
+        app = (ROOT / "app/src/main/java/com/droiddeck/launcher/input/SessionClipboard.kt").read_text()
+        self.assertIn('"session/guest-clipboard"', app)
 
     def test_scripts_parse(self):
         for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt"]:

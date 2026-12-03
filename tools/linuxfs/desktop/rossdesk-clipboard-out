@@ -1,0 +1,39 @@
+#!/bin/bash
+# RossDesk: Linux's clipboard to Android's. DroidDeck brings Android's clipboard into the desktop (droiddeck-clipboard)
+# but only Wayland programs talking to the app's window directly reach Android the other way, and KDE's and LXQt's
+# window managers keep theirs to themselves. This watches the desktop's clipboard and writes each new text to
+# guest-clipboard beside DroidDeck's android-clipboard file, where the app picks it up. Started with
+# droiddeck-desktop-clipboard; ends with the desktop.
+[ -n "${DD_ANDROID_CLIPBOARD:-}" ] || exit 0
+out=$(dirname "$DD_ANDROID_CLIPBOARD")/guest-clipboard
+if [ "${1:-}" = --write ]; then
+  # one copy, on stdin: written whole, then renamed, so the app never reads half of it
+  tmp=$out.$$.tmp
+  if cat > "$tmp" && [ -s "$tmp" ]; then mv -f "$tmp" "$out"; fi
+  rm -f "$tmp"
+  exit 0
+fi
+self=$(readlink -f "$0")
+if command -v wl-paste >/dev/null 2>&1; then
+  started=$SECONDS
+  wl-paste --no-newline --type text --watch "$self" --write
+  rc=$?
+  echo "== rossdesk-clipboard-out: wl-paste --watch ended ($rc)" >&2
+  # it ran for a while: the desktop ended, not a compositor without clipboard watching
+  [ $((SECONDS - started)) -gt 5 ] && exit 0
+fi
+# KDE without clipboard watching for ordinary programs: Klipper (Plasma's clipboard) says when it changes
+[ "${XDG_CURRENT_DESKTOP:-}" = KDE ] || exit 0
+echo "== rossdesk-clipboard-out: following Klipper" >&2
+dbus-monitor --session "type='signal',interface='org.kde.klipper.klipper',member='clipboardHistoryUpdated'" 2>/dev/null |
+while read -r line; do
+  case $line in *member=clipboardHistoryUpdated*) ;; *) continue ;; esac
+  gdbus call --session --dest org.kde.klipper --object-path /klipper \
+      --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null |
+    python3 -c 'import ast, sys
+try:
+    value = ast.literal_eval(sys.stdin.read().strip())
+except Exception:
+    value = ()
+sys.stdout.write(value[0] if value and isinstance(value[0], str) else "")' | "$self" --write
+done
