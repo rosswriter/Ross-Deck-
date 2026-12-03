@@ -34,7 +34,8 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
      before, without a password. Signing in as root gives DroidDeck's old way back.
    - The password only guards the sign-in screen (Linux itself has none).
    - LXQt runs on labwc, as DroidDeck's own desktop did before KDE. The first time you choose it, it isn't
-     installed yet: you get Plasma with a terminal installing LXQt from Arch Linux ARM; sign in again afterwards.
+     installed yet: you get Plasma with a terminal installing LXQt with apt (from Ubuntu's own packages); sign in
+     again afterwards.
 
 ## Licence
 

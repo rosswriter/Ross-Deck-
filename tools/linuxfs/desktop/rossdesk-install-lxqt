@@ -1,15 +1,25 @@
 #!/bin/bash
-# RossDesk: installs the LXQt desktop (labwc, LXQt's panel, file manager and terminal) from Arch Linux ARM, in a
-# terminal window on the KDE desktop. Started once by droiddeck-desktop when LXQt was chosen but isn't installed.
-packages=(labwc lxqt-panel lxqt-config lxqt-runner lxqt-qtplugin lxqt-themes lxqt-menu-data pcmanfm-qt qterminal
-          featherpad swaybg wlr-randr wayland-utils papirus-icon-theme)
+# RossDesk: installs the LXQt desktop (labwc, LXQt's panel, file manager and terminal) in a terminal window on the KDE
+# desktop: with apt on the Ubuntu runtime, or pacman on DroidDeck's older Arch Linux one. Started once by
+# droiddeck-desktop when LXQt was chosen but isn't installed.
+# The desktop itself, then the extras one by one, so a name a release lacks doesn't stop the rest
+packages=(labwc lxqt-panel pcmanfm-qt qterminal lxqt-qtplugin lxqt-themes)
+extras=(lxqt-config lxqt-runner lxqt-menu-data featherpad swaybg wlr-randr wayland-utils papirus-icon-theme)
 rm -f "$HOME/.config/autostart/rossdesk-install-lxqt.desktop"
 echo "RossDesk: installing the LXQt desktop."
 echo "You chose LXQt at sign-in, but it isn't installed yet, so this time you're on KDE Plasma."
 echo
-if sudo /usr/local/bin/pacman -S --needed --noconfirm "${packages[@]}"; then
-  # DroidDeck clears away an LXQt it finds from its own old versions; this marks that as done, so it leaves
-  # yours alone.
+if command -v apt-get >/dev/null 2>&1 && [ ! -d /var/lib/pacman ]; then
+  sudo /usr/bin/apt-get update && sudo /usr/bin/apt-get install -y --no-install-recommends "${packages[@]}"
+  ok=$?
+  for p in "${extras[@]}"; do sudo /usr/bin/apt-get install -y --no-install-recommends "$p" || echo "(skipped $p)"; done
+else
+  sudo /usr/local/bin/pacman -S --needed --noconfirm "${packages[@]}"
+  ok=$?
+  for p in "${extras[@]}"; do sudo /usr/local/bin/pacman -S --needed --noconfirm "$p" || echo "(skipped $p)"; done
+fi
+if [ "$ok" = 0 ] && command -v labwc >/dev/null 2>&1 && command -v lxqt-panel >/dev/null 2>&1; then
+  # DroidDeck clears away an LXQt it finds from its own old versions; this marks that as done, so it leaves yours alone.
   sudo /bin/sh -c 'echo 1 > /.droiddeck-lxqt-cleaned-v1'
   echo
   echo "LXQt is installed. Leave the desktop, then sign in again and choose LXQt."
