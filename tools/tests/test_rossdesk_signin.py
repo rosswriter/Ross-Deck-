@@ -106,6 +106,11 @@ class DesktopChoiceTest(unittest.TestCase):
                 self.assertEqual((Path(tmp) / ".config/autostart/rossdesk-install-lxqt.desktop").exists(),
                                  kind == "lxqt" and not labwc)
 
+    def test_lxqt_shares_android_s_clipboard(self):
+        autostart = (DESKTOP / "lxqt/autostart").read_text()
+        self.assertIn("/usr/local/bin/droiddeck-desktop-clipboard", autostart)
+        self.assertIn("lxqt-panel", autostart)
+
     def test_scripts_parse(self):
         for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt"]:
             subprocess.run(["bash", "-n", str(DESKTOP / name)], check=True)

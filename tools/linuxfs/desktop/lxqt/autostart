@@ -12,4 +12,6 @@ run() { local tag=$1; shift; "$@" 2>&1 | sed "s/^/[$tag] /" & }
 w=$(wallpaper); [ -n "$w" ] && swaybg -m fill -i "$w" >/dev/null 2>&1 &
 run pcmanfm-qt pcmanfm-qt --desktop --profile lxqt
 run lxqt-panel lxqt-panel
+# Android's clipboard and the Android keyboard's typing (DroidDeck starts these on KDE only)
+run clipboard /usr/local/bin/droiddeck-desktop-clipboard
 [ -x /usr/lib/xdg-desktop-portal-wlr ] && /usr/lib/xdg-desktop-portal-wlr >/dev/null 2>&1 &
