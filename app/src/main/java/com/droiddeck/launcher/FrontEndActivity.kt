@@ -201,6 +201,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var showPhantomGate by mutableStateOf(false)
     // RossDesk: the sign-in screen before the desktop
     private var showSignIn by mutableStateOf(false)
+    // RossDesk: "Settings" on the sign-in screen lets DroidDeck's own screen through until the app is next left
+    private var signInSkipped = false
     private var directAudio by mutableStateOf(false)
     private var picturePosition by mutableStateOf("center")
     private var integerScaling by mutableStateOf(false)
@@ -1969,8 +1971,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     onDismiss = { showRoms = false },
                 )
                 if (showSignIn) com.droiddeck.launcher.ui.SignInScreen(
+                    filesMissing = allFilesAccessMissing,
+                    onAllowFiles = { com.droiddeck.launcher.files.AllFilesAccess.open(this) },
                     onSignIn = { showSignIn = false; startDesktopSession() },
-                    onCancel = { showSignIn = false },
+                    onSettings = { signInSkipped = true; showSignIn = false },
+                    onBack = { moveTaskToBack(true) },
                 )
                 showNonAdreno?.let { release ->
                     ConfirmDialog(
@@ -2395,6 +2400,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
         settingsMode?.let { hdrOn = SessionPrefs.hdr(this, it) }
         compatLaunchVisible = true
+        // RossDesk: the app opens to the sign-in screen, never DroidDeck's own screen, unless the desktop is running
+        // (then it comes straight back), Linux is still being installed, or "Settings" was chosen on the sign-in screen
+        allFilesAccessMissing = com.droiddeck.launcher.files.AllFilesAccess.missing()
+        if (!SessionState.running && !signInSkipped && !LinuxRuntimeInstaller.isBusy() &&
+            SessionPrefs.startupSession(this) == SessionPrefs.STARTUP_DESKTOP) showSignIn = true
         com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
         com.droiddeck.launcher.ui.DualScreenPanel.ownerPaused(taskId, false)
         orientation = SessionPrefs.orientation(this)
@@ -2540,6 +2550,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onStop() {
+        signInSkipped = false
         if (!homeChoiceOpen) HomeApp.releaseUnusedHomeEntry(this)
         unregisterReceiver(wifiLocationReceiver)
         unregisterReceiver(dateReceiver)

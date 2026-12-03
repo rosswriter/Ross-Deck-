@@ -55,10 +55,17 @@ private val Problem = Color(0xFFFF8A80)
 /**
  * RossDesk: the sign-in screen shown before the Linux desktop starts - the user's name, the password if one is set,
  * and KDE Plasma or LXQt. It fills the screen, like a desktop's login screen. [onSignIn] runs once the choices are
- * saved; [onCancel] goes back to the app.
+ * saved; [onSettings] shows DroidDeck's own screen (its settings); Back ([onBack]) leaves for Android's home screen.
+ * While Android hasn't given RossDesk access to all files, it says so first, with the button that asks.
  */
 @Composable
-fun SignInScreen(onSignIn: () -> Unit, onCancel: () -> Unit) {
+fun SignInScreen(
+    filesMissing: Boolean,
+    onAllowFiles: () -> Unit,
+    onSignIn: () -> Unit,
+    onSettings: () -> Unit,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     var user by remember { mutableStateOf(RossSignIn.user(context)) }
     var desktop by remember { mutableStateOf(RossSignIn.desktop(context)) }
@@ -77,7 +84,7 @@ fun SignInScreen(onSignIn: () -> Unit, onCancel: () -> Unit) {
         }
     }
 
-    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0B1424), Color(0xFF13284A)))),
             contentAlignment = Alignment.Center,
@@ -93,6 +100,22 @@ fun SignInScreen(onSignIn: () -> Unit, onCancel: () -> Unit) {
                 if (settingPassword) {
                     PasswordSetter(onDone = { settingPassword = false; problem = null })
                     return@Column
+                }
+                if (filesMissing) {
+                    Column(
+                        Modifier.fillMaxWidth().background(Color(0xFF3A2A12), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFFE0A030), RoundedCornerShape(12.dp)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("Linux can't see your files yet", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text("Allow RossDesk to manage all files, so the desktop can open your tablet's folders and SD card.",
+                            color = Muted, fontSize = 14.sp)
+                        Button(
+                            onClick = onAllowFiles, modifier = Modifier.fillMaxWidth().height(48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE0A030), contentColor = Color(0xFF1A1206)),
+                            shape = RoundedCornerShape(10.dp),
+                        ) { Text("Allow access to files", fontSize = 16.sp) }
+                    }
                 }
                 Labelled("Name") {
                     OutlinedTextField(
@@ -129,7 +152,7 @@ fun SignInScreen(onSignIn: () -> Unit, onCancel: () -> Unit) {
                     shape = RoundedCornerShape(12.dp),
                 ) { Text("Sign in", fontSize = 18.sp) }
                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = onCancel) { Text("Back to the app", color = Muted) }
+                    TextButton(onClick = onSettings) { Text("Settings", color = Muted) }
                     TextButton(onClick = {
                         if (needsPassword && !RossSignIn.checkPassword(context, password)) {
                             problem = "Type the current password first, then tap Password."
