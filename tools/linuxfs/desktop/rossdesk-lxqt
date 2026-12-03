@@ -1,0 +1,32 @@
+#!/bin/bash
+# RossDesk: the LXQt desktop. labwc (a small Wayland window manager) runs inside the app's window, with LXQt's
+# panel and file manager on it - the way DroidDeck's own desktop was made before it moved to KDE Plasma. Run by
+# droiddeck-desktop, as the signed-in user, in place of startplasma-wayland. Ends when labwc does
+# ("Leave the Desktop" runs labwc --exit).
+set -u
+export XDG_CURRENT_DESKTOP=LXQt XDG_SESSION_DESKTOP=lxqt DESKTOP_SESSION=lxqt
+unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE
+export QT_QPA_PLATFORMTHEME=lxqt
+# Without proot, the window manager and the panel run like the desktop's other programs
+export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}labwc:lxqt-panel:pcmanfm-qt:swaybg:Xwayland:qterminal"
+# Software drawing, as the KDE desktop does here: wlroots' GPU renderers need a real DRM device.
+export WLR_BACKENDS=wayland WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1
+share=/usr/local/share/rossdesk/lxqt
+conf=$HOME/.config
+mkdir -p "$conf/labwc" "$conf/lxqt"
+# labwc's settings are ours, refreshed every session (the screen size changes with the tablet's orientation).
+sed "s/@MODE@/${DD_WIDTH:-1280}x${DD_HEIGHT:-720}/" "$share/rc.xml" > "$conf/labwc/rc.xml"
+cp -f "$share/autostart" "$conf/labwc/autostart"
+# The panel and LXQt's look only the first time: what you change in them is kept.
+grep -q '^panels=' "$conf/lxqt/panel.conf" 2>/dev/null || cp -f "$share/panel.conf" "$conf/lxqt/panel.conf"
+[ -f "$conf/lxqt/lxqt.conf" ] || cp -f "$share/lxqt.conf" "$conf/lxqt/lxqt.conf"
+if [ ! -f "$conf/pcmanfm-qt/lxqt/settings.conf" ]; then
+  mkdir -p "$conf/pcmanfm-qt/lxqt"
+  printf '[Desktop]\nWallpaperMode=zoom\nWallpaper=%s\n' "$(rossdesk_wallpaper=1 sh "$share/autostart" wallpaper)" \
+    > "$conf/pcmanfm-qt/lxqt/settings.conf"
+fi
+echo "== rossdesk-lxqt: labwc (pixman) on $WAYLAND_DISPLAY as $(id -un)"
+labwc -C "$conf/labwc"
+rc=$?
+echo "== rossdesk-lxqt: labwc ended ($rc)"
+exit $rc

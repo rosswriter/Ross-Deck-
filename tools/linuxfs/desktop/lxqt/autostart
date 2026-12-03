@@ -1,0 +1,15 @@
+# RossDesk: what the LXQt desktop is made of, started once labwc is up. Everything logs into the desktop log.
+wallpaper() {
+  local w
+  for w in /usr/share/wallpapers/DroidDeck/contents/images/*.png /usr/share/wallpapers/DroidDeck/contents/images/*.jpg \
+           /usr/share/wallpapers/Next/contents/images/*.png /usr/share/backgrounds/*.png; do
+    [ -f "$w" ] && { echo "$w"; return; }
+  done
+}
+if [ "${rossdesk_wallpaper:-}" = 1 ]; then wallpaper; exit 0; fi
+run() { local tag=$1; shift; "$@" 2>&1 | sed "s/^/[$tag] /" & }
+[ -n "${DD_WIDTH:-}" ] && wlr-randr --output WL-1 --custom-mode "${DD_WIDTH}x${DD_HEIGHT}" 2>&1 | sed 's/^/[wlr-randr] /'
+w=$(wallpaper); [ -n "$w" ] && swaybg -m fill -i "$w" >/dev/null 2>&1 &
+run pcmanfm-qt pcmanfm-qt --desktop --profile lxqt
+run lxqt-panel lxqt-panel
+[ -x /usr/lib/xdg-desktop-portal-wlr ] && /usr/lib/xdg-desktop-portal-wlr >/dev/null 2>&1 &

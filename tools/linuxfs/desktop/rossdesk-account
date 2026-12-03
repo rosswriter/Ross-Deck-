@@ -1,0 +1,25 @@
+#!/bin/bash
+# RossDesk: the home of the user signed in on the app's sign-in screen. The app names its own Linux user after the
+# name given there (in /etc/passwd, in place of DroidDeck's "root"); this makes that user's home, /home/NAME, the
+# first time, starting it from /etc/skel and copying in the folders the user had in /root (Desktop, Documents and
+# the rest: copies, so /root keeps its own). Run by droiddeck-desktop before the desktop starts. Prints the home.
+set -u
+user=${1:?usage: rossdesk-account USER}
+case $user in
+  ''|root|*[!a-z0-9_-]*|[0-9-]*) echo "rossdesk-account: '$user' can't be a user name" >&2; exit 2 ;;
+esac
+top=${ROSSDESK_ROOT:-}   # tests only: a folder standing for /
+home=$top/home/$user
+if [ ! -e "$home/.local/share/rossdesk/home-made" ]; then
+  mkdir -p "$home" || exit 1
+  [ -d "$top/etc/skel" ] && cp -rn "$top/etc/skel/." "$home/" 2>/dev/null
+  for dir in Desktop Documents Downloads Music Pictures Videos Templates Public; do
+    [ -d "$top/root/$dir" ] || continue
+    mkdir -p "$home/$dir" && cp -rn "$top/root/$dir/." "$home/$dir/" 2>/dev/null
+  done
+  # DroidDeck's own icons on the old desktop are made afresh for the new one
+  rm -f "$home/Desktop/Return.desktop" "$home/Desktop/Leave.desktop"
+  mkdir -p "$home/.local/share/rossdesk" && : > "$home/.local/share/rossdesk/home-made"
+  echo "== rossdesk-account: made $home" >&2
+fi
+echo "/home/$user"

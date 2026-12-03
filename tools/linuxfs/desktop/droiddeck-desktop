@@ -25,6 +25,24 @@ if [ -n "${DD_DEBUG_DIR:-}" ]; then
   exec >>"$DD_DEBUG_DIR/desktop.log" 2>&1
   echo "== droiddeck-desktop $(date -u '+%Y-%m-%d %H:%M:%S UTC') ${DD_WIDTH:-1280}x${DD_HEIGHT:-720}"
 fi
+# RossDesk: signing in. DD_LOGIN_USER is the name given on the app's sign-in screen: the app has named its own Linux
+# user after it (DroidDeck calls that user root), and the desktop runs in that user's own home, /home/NAME. root, or
+# no name, keeps DroidDeck's /root. sudo works as before. DD_DESKTOP_KIND is plasma or lxqt.
+login_user=${DD_LOGIN_USER:-root}
+case $login_user in ''|*[!a-z0-9_-]*|[0-9-]*) login_user=root ;; esac
+desktop_kind=${DD_DESKTOP_KIND:-plasma}
+if [ "$login_user" != root ]; then
+  if login_home=$(/usr/local/bin/rossdesk-account "$login_user") && [ -d "$login_home" ]; then
+    export HOME=$login_home USER=$login_user LOGNAME=$login_user
+    export XDG_CONFIG_HOME=$login_home/.config XDG_DATA_HOME=$login_home/.local/share XDG_CACHE_HOME=$login_home/.cache
+    cd "$HOME" 2>/dev/null || true
+    /usr/local/bin/droiddeck-desktop-bookmarks >/dev/null 2>&1 || true
+    echo "== droiddeck-desktop: signed in as $login_user ($login_home)"
+  else
+    echo "== droiddeck-desktop: couldn't make a home for $login_user; the desktop uses /root"
+    login_user=root
+  fi
+fi
 find "$XDG_RUNTIME_DIR" -mindepth 1 -maxdepth 1 ! -name 'wayland-0*' ! -name 'keymap.xkb' ! -name 'droiddeck-display-buffers' -exec rm -rf {} + 2>/dev/null
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
 mkdir -p /tmp/.X11-unix /tmp/.ICE-unix && chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix 2>/dev/null
@@ -252,8 +270,26 @@ if [ "${DD_DESKTOP_USER:-}" = 1 ] && [ -n "${DDNATV_ROOT:-}" ]; then
   as_user=/usr/local/bin/droiddeck-user
   echo "== droiddeck-desktop: Plasma runs as an ordinary user"
 fi
-$as_user dbus-run-session -- startplasma-wayland
-rc=$?
+desktop_start=plasma
+if [ "${desktop_kind:-plasma}" = lxqt ]; then
+  if command -v labwc >/dev/null 2>&1 && command -v lxqt-panel >/dev/null 2>&1; then
+    desktop_start=lxqt
+  else
+    # RossDesk: LXQt was chosen but isn't installed: Plasma this time, with LXQt's installer in a terminal on it
+    echo "== droiddeck-desktop: LXQt isn't installed; Plasma, with LXQt's installer"
+    mkdir -p "$HOME/.config/autostart"
+    printf '[Desktop Entry]\nType=Application\nName=Install LXQt\nExec=konsole -e /usr/local/bin/rossdesk-install-lxqt\n' \
+      > "$HOME/.config/autostart/rossdesk-install-lxqt.desktop"
+  fi
+fi
+lxqt_rc=
+if [ "$desktop_start" = lxqt ]; then
+  echo "== droiddeck-desktop: LXQt instead of Plasma"
+  $as_user dbus-run-session -- /usr/local/bin/rossdesk-lxqt
+  lxqt_rc=$?
+fi
+[ "$desktop_start" = lxqt ] || $as_user dbus-run-session -- startplasma-wayland
+rc=${lxqt_rc:-$?}
 /usr/local/bin/droiddeck-pipewire stop
 echo "== droiddeck-desktop: Plasma ended ($rc)"
 # RossDesk: leaving the desktop never starts Steam

@@ -1,0 +1,21 @@
+#!/bin/bash
+# RossDesk: installs the LXQt desktop (labwc, LXQt's panel, file manager and terminal) from Arch Linux ARM, in a
+# terminal window on the KDE desktop. Started once by droiddeck-desktop when LXQt was chosen but isn't installed.
+packages=(labwc lxqt-panel lxqt-config lxqt-runner lxqt-qtplugin lxqt-themes lxqt-menu-data pcmanfm-qt qterminal
+          featherpad swaybg wlr-randr wayland-utils papirus-icon-theme)
+rm -f "$HOME/.config/autostart/rossdesk-install-lxqt.desktop"
+echo "RossDesk: installing the LXQt desktop."
+echo "You chose LXQt at sign-in, but it isn't installed yet, so this time you're on KDE Plasma."
+echo
+if sudo /usr/local/bin/pacman -S --needed --noconfirm "${packages[@]}"; then
+  # DroidDeck clears away an LXQt it finds from its own old versions; this marks that as done, so it leaves
+  # yours alone.
+  sudo /bin/sh -c 'echo 1 > /.droiddeck-lxqt-cleaned-v1'
+  echo
+  echo "LXQt is installed. Leave the desktop, then sign in again and choose LXQt."
+else
+  echo
+  echo "The installation didn't finish (see above). It will be offered again the next time you choose LXQt."
+fi
+echo
+read -r -p "Press Enter to close this window. "

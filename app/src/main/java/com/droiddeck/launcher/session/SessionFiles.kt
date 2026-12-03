@@ -40,6 +40,15 @@ object SessionFiles {
         "etc/xdg/autostart/droiddeck-clipboard.desktop" to "etc/xdg/autostart/droiddeck-clipboard.desktop",
         "usr/share/applications/droiddeck-return-gaming.desktop" to "usr/share/applications/droiddeck-return-gaming.desktop",
         "etc/xdg/fastfetch/config.jsonc" to "etc/xdg/fastfetch/config.jsonc",
+        // RossDesk: the signed-in user's own home, and the LXQt desktop
+        "usr/local/bin/rossdesk-account" to "usr/local/bin/rossdesk-account",
+        "usr/local/bin/rossdesk-lxqt" to "usr/local/bin/rossdesk-lxqt",
+        "usr/local/bin/rossdesk-install-lxqt" to "usr/local/bin/rossdesk-install-lxqt",
+        "usr/local/bin/rossdesk-leave" to "usr/local/bin/rossdesk-leave",
+        "usr/local/share/rossdesk/lxqt/autostart" to "usr/local/share/rossdesk/lxqt/autostart",
+        "usr/local/share/rossdesk/lxqt/rc.xml" to "usr/local/share/rossdesk/lxqt/rc.xml",
+        "usr/local/share/rossdesk/lxqt/panel.conf" to "usr/local/share/rossdesk/lxqt/panel.conf",
+        "usr/local/share/rossdesk/lxqt/lxqt.conf" to "usr/local/share/rossdesk/lxqt/lxqt.conf",
     )
 
     private val SERVICE_PACKS = mapOf(

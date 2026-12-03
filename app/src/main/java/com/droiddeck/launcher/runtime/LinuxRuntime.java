@@ -610,10 +610,13 @@ public final class LinuxRuntime {
     public static synchronized void writeAccounts(Context context) throws IOException {
         File root = rootDir(context);
         int uid = Process.myUid();
+        // RossDesk: the app's own uid carries the name signed in with (DroidDeck calls it root) and that user's home
+        String name = com.droiddeck.launcher.session.RossSignIn.linuxUser(context);
+        String home = com.droiddeck.launcher.session.RossSignIn.linuxHome(context);
         mergeAccounts(new File(root, "etc/passwd"), 2,
-                "root:x:" + uid + ":" + uid + ":root:/root:/bin/bash", "root:x:0:0:root:/root:/bin/bash", uid);
+                name + ":x:" + uid + ":" + uid + ":" + name + ":" + home + ":/bin/bash", "root:x:0:0:root:/root:/bin/bash", uid);
         mergeAccounts(new File(root, "etc/group"), 2,
-                "root:x:" + uid + ":", "root:x:0:", uid);
+                name + ":x:" + uid + ":", "root:x:0:", uid);
         File group = new File(root, "etc/group");
         String groups = new String(Files.readAllBytes(group.toPath()), StandardCharsets.UTF_8);
         writeIfChanged(group, groups, withStorageGroups(groups));
@@ -657,7 +660,8 @@ public final class LinuxRuntime {
             if (line.trim().isEmpty()) continue;
             String[] fields = line.split(":", -1);
             if (fields.length <= idField) continue;
-            if (fields[0].equals("root") || fields[idField].equals("0") || fields[idField].equals(ownId)) continue;
+            String ownName = own.substring(0, own.indexOf(':'));
+            if (fields[0].equals("root") || fields[0].equals(ownName) || fields[idField].equals("0") || fields[idField].equals(ownId)) continue;
             out.append(line).append('\n');
         }
         return out.toString();

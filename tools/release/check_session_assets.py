@@ -34,6 +34,11 @@ def source_assets(overlay=OVERLAY):
         result[desktop / 'droiddeck-clipboard.desktop'] = 'assets/linuxfs/etc/xdg/autostart/droiddeck-clipboard.desktop'
         result[desktop / 'droiddeck-return-gaming.desktop'] = 'assets/linuxfs/usr/share/applications/droiddeck-return-gaming.desktop'
         result[desktop / 'fastfetch.jsonc'] = 'assets/linuxfs/etc/xdg/fastfetch/config.jsonc'
+        # RossDesk: signing in as an ordinary user, and the LXQt desktop
+        for name in ['rossdesk-account', 'rossdesk-lxqt', 'rossdesk-install-lxqt', 'rossdesk-leave']:
+            result[desktop / name] = 'assets/linuxfs/usr/local/bin/' + name
+        for path in sorted((desktop / 'lxqt').glob('*')):
+            result[path] = 'assets/linuxfs/usr/local/share/rossdesk/lxqt/' + path.name
         result[overlay.parent.parent / 'mangoapp/mangoapp'] = 'assets/linuxfs/usr/local/bin/mangoapp'
     return result
 

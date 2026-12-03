@@ -52,13 +52,16 @@ class DesktopLeaveTest(unittest.TestCase):
         self.assertNotIn("bigpicture", tail)
         self.assertNotIn("droiddeck-steam-launch", tail)
 
-    def test_the_shortcut_is_a_plain_log_out(self):
+    def test_the_shortcut_leaves_either_desktop(self):
         self.assertIn("Name=Leave the Desktop", ENTRY)
-        call = shlex.split(re.search(r"^Exec=(.*)$", ENTRY, re.M).group(1))
-        self.assertEqual(call[0], "dbus-send")
+        self.assertEqual(re.search(r"^Exec=(.*)$", ENTRY, re.M).group(1), "/usr/local/bin/rossdesk-leave")
+        self.assertNotIn("return-gaming", ENTRY)
+        leave = (DESKTOP / "rossdesk-leave").read_text()
+        self.assertIn("labwc --exit", leave)
+        call = shlex.split(leave.strip().splitlines()[-1])
+        self.assertEqual(call[:2], ["exec", "dbus-send"])
         self.assertIn("--print-reply", call)
         self.assertIn("org.kde.Shutdown.logout", call)
-        self.assertNotIn("return-gaming", ENTRY)
 
     def test_the_desktop_gets_leave_not_return_or_steam(self):
         self.assertIn('rm -f "$desktop_dir/Return.desktop"', SCRIPT)

@@ -25,6 +25,16 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
 4. The app is called RossDesk and every push to `main` publishes it as a release, `RossDesk.apk`, under its own
    package name (`com.rossdesk.launcher`), so it installs beside DroidDeck rather than over it. Its Linux files are
    its own too: it downloads and sets up the desktop afresh on first start.
+5. Signing in. Opening the desktop shows a sign-in screen: a name (jacob to start with), a password if you set one,
+   and the desktop, KDE Plasma or LXQt. "Show this screen when RossDesk opens" can be turned off; tapping Desktop in
+   the app always shows it.
+   - The name: in the usual mode (with proot) the desktop never really ran as root. It runs as the app's own
+     Android user, which DroidDeck names "root" with the home /root. RossDesk names that user after you instead,
+     with the home /home/NAME (made the first time, with copies of the folders you had in /root). sudo works as
+     before, without a password. Signing in as root gives DroidDeck's old way back.
+   - The password only guards the sign-in screen (Linux itself has none).
+   - LXQt runs on labwc, as DroidDeck's own desktop did before KDE. The first time you choose it, it isn't
+     installed yet: you get Plasma with a terminal installing LXQt from Arch Linux ARM; sign in again afterwards.
 
 ## Licence
 

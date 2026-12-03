@@ -199,6 +199,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var phantomWarning by mutableStateOf<String?>(null)
     private var phantomProcessStatus by mutableStateOf(PhantomProcessStatus.NOT_APPLICABLE)
     private var showPhantomGate by mutableStateOf(false)
+    // RossDesk: the sign-in screen before the desktop
+    private var showSignIn by mutableStateOf(false)
     private var directAudio by mutableStateOf(false)
     private var picturePosition by mutableStateOf("center")
     private var integerScaling by mutableStateOf(false)
@@ -1600,10 +1602,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(g.name, link))
                             android.widget.Toast.makeText(this, R.string.game_link_copied, android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        onDesktop = {
-                            startSession(Intent(this, SessionActivity::class.java)
-                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
-                        },
+                        onDesktop = { openDesktop(atLaunch = false) },
                         onEmulator = { e -> launchProgram(e.program) },
                         onUserApp = { app ->
                             app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
@@ -1969,6 +1968,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     onClear = { SessionPrefs.setRomsDir(this, ""); romsDir = null; showRoms = false },
                     onDismiss = { showRoms = false },
                 )
+                if (showSignIn) com.droiddeck.launcher.ui.SignInScreen(
+                    onSignIn = { showSignIn = false; startDesktopSession() },
+                    onCancel = { showSignIn = false },
+                )
                 showNonAdreno?.let { release ->
                     ConfirmDialog(
                         title = androidx.compose.ui.res.stringResource(R.string.main_non_adreno_title),
@@ -2110,9 +2113,19 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (isFinishing || isDestroyed) return
         when (SessionPrefs.startupSession(this)) {
             // RossDesk: Steam is never started by itself
-            SessionPrefs.STARTUP_DESKTOP -> startSession(Intent(this, SessionActivity::class.java)
-                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+            SessionPrefs.STARTUP_DESKTOP -> openDesktop(atLaunch = true)
         }
+    }
+
+    // RossDesk: the desktop opens through the sign-in screen (at launch only if "Show this screen when RossDesk
+    // opens" is on); a desktop already running is simply brought back.
+    private fun openDesktop(atLaunch: Boolean) {
+        if (SessionState.running || (atLaunch && !com.droiddeck.launcher.session.RossSignIn.showAtStart(this))) startDesktopSession()
+        else showSignIn = true
+    }
+
+    private fun startDesktopSession() {
+        startSession(Intent(this, SessionActivity::class.java).putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
     }
 
     private fun playSteam() {

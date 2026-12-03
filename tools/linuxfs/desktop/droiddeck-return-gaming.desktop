@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Leave the Desktop
 Comment=Log out of the desktop and go back to Android's home screen
-Exec=dbus-send --session --print-reply --type=method_call --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout
+Exec=/usr/local/bin/rossdesk-leave
 Icon=system-log-out
 Terminal=false
 Type=Application
