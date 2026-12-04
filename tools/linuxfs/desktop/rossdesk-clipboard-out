@@ -14,7 +14,7 @@ if [ "${1:-}" = --write ]; then
   exit 0
 fi
 self=$(readlink -f "$0")
-# X11 desktops (Xfce): no Wayland clipboard to watch; ask the X server every second instead
+# An X11-only desktop: no Wayland clipboard to watch; ask the X server every second instead
 if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -n "${DISPLAY:-}" ]; then
   command -v xclip >/dev/null 2>&1 || { echo "== rossdesk-clipboard-out: no xclip; Linux copies stay in Linux" >&2; exit 0; }
   last=

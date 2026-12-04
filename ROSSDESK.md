@@ -36,9 +36,8 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
    - The password only guards the sign-in screen; "passwd" in a terminal sets the Linux one.
    - "Run without proot (experimental)" is off unless you turn it on (DroidDeck has it on): without proot, Linux
      reports everyone as root, so the signed-in name can't apply.
-   - Xfce, set up as Xubuntu's (Whisker Menu, its panel and look), runs on a full-screen X server (rootful Xwayland,
-     handed its sockets so it needs no lock file) in the app's window; like LXQt it installs with apt the first time
-     it's chosen. (It replaced Cinnamon, which was too heavy here.)
+   - Cinnamon and Xfce (X11 desktops, on a full-screen Xwayland in the app's window) were tried and dropped: they
+     didn't run well enough here. KDE Plasma and LXQt are the two desktops.
    - LXQt runs on labwc, as DroidDeck's own desktop did before KDE. The first time you choose it, it isn't
      installed yet: you get Plasma with a terminal installing LXQt with apt (from Ubuntu's own packages); sign in
      again afterwards.

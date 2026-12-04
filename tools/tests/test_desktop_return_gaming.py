@@ -61,7 +61,6 @@ class DesktopLeaveTest(unittest.TestCase):
         self.assertEqual(re.search(r"^Exec=(.*)$", quit_entry, re.M).group(1), "/usr/local/bin/rossdesk-leave android")
         leave = (DESKTOP / "rossdesk-leave").read_text()
         self.assertIn("labwc --exit", leave)
-        self.assertIn("xfce4-session-logout --logout --fast", leave)
         call = shlex.split(leave.strip().splitlines()[-1])
         self.assertEqual(call[:2], ["exec", "dbus-send"])
         self.assertIn("org.kde.Shutdown.logout", call)

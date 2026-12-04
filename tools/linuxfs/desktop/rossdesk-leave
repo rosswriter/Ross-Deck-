@@ -1,5 +1,5 @@
 #!/bin/sh
-# RossDesk: leaves the desktop, KDE Plasma, LXQt or Xfce. "signin" (Log Out) goes back to RossDesk's sign-in screen,
+# RossDesk: leaves the desktop, KDE Plasma or LXQt. "signin" (Log Out) goes back to RossDesk's sign-in screen,
 # "android" (Quit to Android) to Android's home screen; the choice is left in rossdesk-leave beside DroidDeck's
 # android-clipboard file, where the app reads it when the desktop ends. Logging out from a desktop's own menu leaves
 # no choice, which the app takes as Log Out.
@@ -10,6 +10,5 @@ if [ -n "${DD_ANDROID_CLIPBOARD:-}" ]; then
 fi
 case ${XDG_CURRENT_DESKTOP:-} in
   LXQt) exec labwc --exit ;;
-  XFCE) exec xfce4-session-logout --logout --fast ;;
 esac
 exec dbus-send --session --print-reply --type=method_call --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout

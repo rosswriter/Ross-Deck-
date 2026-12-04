@@ -278,11 +278,9 @@ installer=
 case ${desktop_kind:-plasma} in
   lxqt)
     if command -v labwc >/dev/null 2>&1 && command -v lxqt-panel >/dev/null 2>&1; then desktop_start=lxqt; else installer=lxqt; fi ;;
-  xfce|cinnamon)
-    if command -v xfce4-session >/dev/null 2>&1 && command -v Xwayland >/dev/null 2>&1; then desktop_start=xfce; else installer=xfce; fi ;;
 esac
 if [ -n "$installer" ]; then
-  # RossDesk: LXQt or Xfce was chosen but isn't installed: Plasma this time, with its installer in a terminal on it
+  # RossDesk: LXQt was chosen but isn't installed: Plasma this time, with its installer in a terminal on it
   echo "== droiddeck-desktop: $installer isn't installed; Plasma, with its installer"
   mkdir -p "$HOME/.config/autostart"
   printf '[Desktop Entry]\nType=Application\nName=Install %s\nExec=konsole -e /usr/local/bin/rossdesk-install-%s\n' \

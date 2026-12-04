@@ -82,12 +82,10 @@ class DesktopChoiceTest(unittest.TestCase):
         self.assertIn('if command -v labwc >/dev/null 2>&1 && command -v lxqt-panel', tail)
         self.assertIn("dbus-run-session -- /usr/local/bin/rossdesk-$desktop_start", tail)
         self.assertIn("/usr/local/bin/rossdesk-install-%s", tail)
-        self.assertIn("command -v xfce4-session >/dev/null 2>&1 && command -v Xwayland", tail)
 
     def test_the_app_stages_the_new_files(self):
         source = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionFiles.kt").read_text()
-        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-clipboard-out", "rossdesk-lxqt",
-                     "rossdesk-xfce", "rossdesk-install-xfce", "rossdesk-install-lxqt", "rossdesk-leave"]:
+        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-clipboard-out", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-leave"]:
             self.assertIn(f'"usr/local/bin/{name}" to "usr/local/bin/{name}"', source)
             self.assertTrue((DESKTOP / name).is_file())
         for name in ["autostart", "rc.xml", "panel.conf", "lxqt.conf"]:
@@ -96,8 +94,7 @@ class DesktopChoiceTest(unittest.TestCase):
 
     def test_the_session_status_is_the_desktop_s(self):
         tail = SCRIPT[SCRIPT.index("as_user="):SCRIPT.index("exit $rc")]
-        for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3"),
-                                    ("xfce", False, "plasma:3")]:
+        for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3"), ("xfce", False, "plasma:3")]:
             with tempfile.TemporaryDirectory() as tmp:
                 stubs = ('dbus-run-session() { case $2 in startplasma-wayland) echo plasma; return 3 ;; *) echo lxqt; return 5 ;; esac; }\n'
                          'command() { case $2 in labwc|lxqt-panel|xfce4-session|Xwayland) %s ;; *) builtin command "$@" ;; esac; }\n' % ("return 0" if labwc else "return 1"))
@@ -107,7 +104,7 @@ class DesktopChoiceTest(unittest.TestCase):
                 ran = [line for line in out if line in ("plasma", "lxqt")]
                 self.assertEqual(ran + [out[-1]], [expect.split(":")[0], "rc=" + expect.split(":")[1]], out)
                 self.assertEqual((Path(tmp) / f".config/autostart/rossdesk-install-{kind}.desktop").exists(),
-                                 kind != "plasma" and not labwc)
+                                 kind == "lxqt" and not labwc)
 
     def test_lxqt_shares_android_s_clipboard(self):
         autostart = (DESKTOP / "lxqt/autostart").read_text()
@@ -137,22 +134,8 @@ class DesktopChoiceTest(unittest.TestCase):
         self.assertIn('"usr/local/bin/rossdesk-su" to "usr/local/bin/su"', source)
         subprocess.run(["bash", "-n", str(DESKTOP / "rossdesk-su")], check=True)
 
-    def test_xfce_s_x_server_needs_no_lock_file(self):
-        # Android refuses the hard link Xwayland makes its lock file with
-        script = (DESKTOP / "rossdesk-xfce").read_text()
-        self.assertIn('"-listenfd"', script)
-        self.assertNotIn("-nolock", script.split("-nolock is for root only")[-1])
-
-    def test_xfce_s_programs_use_the_x_server(self):
-        # Wayland-capable toolkits fell back to the app's own "wayland-0", leaving the X screen dark
-        script = (DESKTOP / "rossdesk-xfce").read_text()
-        for setting in ["GDK_BACKEND=x11", "QT_QPA_PLATFORM=xcb", "WAYLAND_DISPLAY=rossdesk-x11-session-no-wayland"]:
-            self.assertIn(setting, script)
-        self.assertNotIn("\nunset WAYLAND_DISPLAY", script)
-
     def test_scripts_parse(self):
-        for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt",
-                     "rossdesk-xfce", "rossdesk-install-xfce", "rossdesk-clipboard-out"]:
+        for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-clipboard-out"]:
             subprocess.run(["bash", "-n", str(DESKTOP / name)], check=True)
         subprocess.run(["sh", "-n", str(DESKTOP / "rossdesk-leave")], check=True)
 

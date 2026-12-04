@@ -35,7 +35,7 @@ def source_assets(overlay=OVERLAY):
         result[desktop / 'droiddeck-return-gaming.desktop'] = 'assets/linuxfs/usr/share/applications/droiddeck-return-gaming.desktop'
         result[desktop / 'fastfetch.jsonc'] = 'assets/linuxfs/etc/xdg/fastfetch/config.jsonc'
         # RossDesk: signing in as an ordinary user, and the LXQt desktop
-        for name in ['rossdesk-account', 'rossdesk-android-places', 'rossdesk-clipboard-out', 'rossdesk-su', 'rossdesk-passwd', 'rossdesk-lxqt', 'rossdesk-install-lxqt', 'rossdesk-xfce', 'rossdesk-install-xfce', 'rossdesk-leave']:
+        for name in ['rossdesk-account', 'rossdesk-android-places', 'rossdesk-clipboard-out', 'rossdesk-su', 'rossdesk-passwd', 'rossdesk-lxqt', 'rossdesk-install-lxqt', 'rossdesk-leave']:
             result[desktop / name] = 'assets/linuxfs/usr/local/bin/' + name
         result[desktop / 'rossdesk-quit.desktop'] = 'assets/linuxfs/usr/share/applications/rossdesk-quit.desktop'
         for path in sorted((desktop / 'lxqt').glob('*')):
