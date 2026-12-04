@@ -1,6 +1,7 @@
 #!/bin/sh
-# RossDesk: leaves the desktop, KDE Plasma or LXQt; the app then goes back to Android's home screen.
-if [ "${XDG_CURRENT_DESKTOP:-}" = LXQt ]; then
-  exec labwc --exit
-fi
+# RossDesk: leaves the desktop, KDE Plasma, LXQt or Cinnamon; the app then goes back to Android's home screen.
+case ${XDG_CURRENT_DESKTOP:-} in
+  LXQt) exec labwc --exit ;;
+  X-Cinnamon) exec cinnamon-session-quit --logout --no-prompt ;;
+esac
 exec dbus-send --session --print-reply --type=method_call --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout

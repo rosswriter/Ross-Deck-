@@ -48,6 +48,8 @@ object SessionFiles {
         "usr/local/bin/rossdesk-passwd" to "usr/local/bin/passwd",
         "usr/local/bin/rossdesk-lxqt" to "usr/local/bin/rossdesk-lxqt",
         "usr/local/bin/rossdesk-install-lxqt" to "usr/local/bin/rossdesk-install-lxqt",
+        "usr/local/bin/rossdesk-cinnamon" to "usr/local/bin/rossdesk-cinnamon",
+        "usr/local/bin/rossdesk-install-cinnamon" to "usr/local/bin/rossdesk-install-cinnamon",
         "usr/local/bin/rossdesk-leave" to "usr/local/bin/rossdesk-leave",
         "usr/local/share/rossdesk/lxqt/autostart" to "usr/local/share/rossdesk/lxqt/autostart",
         "usr/local/share/rossdesk/lxqt/rc.xml" to "usr/local/share/rossdesk/lxqt/rc.xml",

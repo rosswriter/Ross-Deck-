@@ -80,12 +80,14 @@ class DesktopChoiceTest(unittest.TestCase):
     def test_lxqt_runs_when_installed_and_chosen(self):
         tail = SCRIPT[SCRIPT.index("as_user="):]
         self.assertIn('if command -v labwc >/dev/null 2>&1 && command -v lxqt-panel', tail)
-        self.assertIn("dbus-run-session -- /usr/local/bin/rossdesk-lxqt", tail)
-        self.assertIn("rossdesk-install-lxqt", tail)
+        self.assertIn("dbus-run-session -- /usr/local/bin/rossdesk-$desktop_start", tail)
+        self.assertIn("/usr/local/bin/rossdesk-install-%s", tail)
+        self.assertIn("command -v cinnamon-session >/dev/null 2>&1 && command -v Xwayland", tail)
 
     def test_the_app_stages_the_new_files(self):
         source = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionFiles.kt").read_text()
-        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-clipboard-out", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-leave"]:
+        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-clipboard-out", "rossdesk-lxqt",
+                     "rossdesk-cinnamon", "rossdesk-install-cinnamon", "rossdesk-install-lxqt", "rossdesk-leave"]:
             self.assertIn(f'"usr/local/bin/{name}" to "usr/local/bin/{name}"', source)
             self.assertTrue((DESKTOP / name).is_file())
         for name in ["autostart", "rc.xml", "panel.conf", "lxqt.conf"]:
@@ -94,7 +96,8 @@ class DesktopChoiceTest(unittest.TestCase):
 
     def test_the_session_status_is_the_desktop_s(self):
         tail = SCRIPT[SCRIPT.index("as_user="):SCRIPT.index("exit $rc")]
-        for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3")]:
+        for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3"),
+                                    ("cinnamon", False, "plasma:3")]:
             with tempfile.TemporaryDirectory() as tmp:
                 stubs = ('dbus-run-session() { case $2 in startplasma-wayland) echo plasma; return 3 ;; *) echo lxqt; return 5 ;; esac; }\n'
                          'command() { case $2 in labwc|lxqt-panel) %s ;; *) builtin command "$@" ;; esac; }\n' % ("return 0" if labwc else "return 1"))
@@ -103,8 +106,8 @@ class DesktopChoiceTest(unittest.TestCase):
                                      capture_output=True, text=True).stdout.splitlines()
                 ran = [line for line in out if line in ("plasma", "lxqt")]
                 self.assertEqual(ran + [out[-1]], [expect.split(":")[0], "rc=" + expect.split(":")[1]], out)
-                self.assertEqual((Path(tmp) / ".config/autostart/rossdesk-install-lxqt.desktop").exists(),
-                                 kind == "lxqt" and not labwc)
+                self.assertEqual((Path(tmp) / f".config/autostart/rossdesk-install-{kind}.desktop").exists(),
+                                 kind != "plasma" and not labwc)
 
     def test_lxqt_shares_android_s_clipboard(self):
         autostart = (DESKTOP / "lxqt/autostart").read_text()
@@ -135,7 +138,8 @@ class DesktopChoiceTest(unittest.TestCase):
         subprocess.run(["bash", "-n", str(DESKTOP / "rossdesk-su")], check=True)
 
     def test_scripts_parse(self):
-        for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt"]:
+        for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt",
+                     "rossdesk-cinnamon", "rossdesk-install-cinnamon", "rossdesk-clipboard-out"]:
             subprocess.run(["bash", "-n", str(DESKTOP / name)], check=True)
         subprocess.run(["sh", "-n", str(DESKTOP / "rossdesk-leave")], check=True)
 

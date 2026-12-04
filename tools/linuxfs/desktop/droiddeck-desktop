@@ -273,25 +273,28 @@ if [ "${DD_DESKTOP_USER:-}" = 1 ] && [ -n "${DDNATV_ROOT:-}" ]; then
   echo "== droiddeck-desktop: Plasma runs as an ordinary user"
 fi
 desktop_start=plasma
-if [ "${desktop_kind:-plasma}" = lxqt ]; then
-  if command -v labwc >/dev/null 2>&1 && command -v lxqt-panel >/dev/null 2>&1; then
-    desktop_start=lxqt
-  else
-    # RossDesk: LXQt was chosen but isn't installed: Plasma this time, with LXQt's installer in a terminal on it
-    echo "== droiddeck-desktop: LXQt isn't installed; Plasma, with LXQt's installer"
-    mkdir -p "$HOME/.config/autostart"
-    printf '[Desktop Entry]\nType=Application\nName=Install LXQt\nExec=konsole -e /usr/local/bin/rossdesk-install-lxqt\n' \
-      > "$HOME/.config/autostart/rossdesk-install-lxqt.desktop"
-  fi
+installer=
+case ${desktop_kind:-plasma} in
+  lxqt)
+    if command -v labwc >/dev/null 2>&1 && command -v lxqt-panel >/dev/null 2>&1; then desktop_start=lxqt; else installer=lxqt; fi ;;
+  cinnamon)
+    if command -v cinnamon-session >/dev/null 2>&1 && command -v Xwayland >/dev/null 2>&1; then desktop_start=cinnamon; else installer=cinnamon; fi ;;
+esac
+if [ -n "$installer" ]; then
+  # RossDesk: LXQt or Cinnamon was chosen but isn't installed: Plasma this time, with its installer in a terminal on it
+  echo "== droiddeck-desktop: $installer isn't installed; Plasma, with its installer"
+  mkdir -p "$HOME/.config/autostart"
+  printf '[Desktop Entry]\nType=Application\nName=Install %s\nExec=konsole -e /usr/local/bin/rossdesk-install-%s\n' \
+    "$installer" "$installer" > "$HOME/.config/autostart/rossdesk-install-$installer.desktop"
 fi
-lxqt_rc=
-if [ "$desktop_start" = lxqt ]; then
-  echo "== droiddeck-desktop: LXQt instead of Plasma"
-  $as_user dbus-run-session -- /usr/local/bin/rossdesk-lxqt
-  lxqt_rc=$?
+other_rc=
+if [ "$desktop_start" != plasma ]; then
+  echo "== droiddeck-desktop: $desktop_start instead of Plasma"
+  $as_user dbus-run-session -- /usr/local/bin/rossdesk-$desktop_start
+  other_rc=$?
 fi
-[ "$desktop_start" = lxqt ] || $as_user dbus-run-session -- startplasma-wayland
-rc=${lxqt_rc:-$?}
+[ "$desktop_start" != plasma ] || $as_user dbus-run-session -- startplasma-wayland
+rc=${other_rc:-$?}
 /usr/local/bin/droiddeck-pipewire stop
 echo "== droiddeck-desktop: Plasma ended ($rc)"
 # RossDesk: leaving the desktop never starts Steam

@@ -1,0 +1,46 @@
+#!/bin/bash
+# RossDesk: the Cinnamon desktop. Cinnamon runs only on X11, so this starts a full-screen X server (Xwayland, rootful)
+# in the app's window and Cinnamon on it. Run by droiddeck-desktop, as the signed-in user, in place of
+# startplasma-wayland; ends when Cinnamon does ("Leave the Desktop" logs out of it).
+set -u
+export XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_DESKTOP=cinnamon DESKTOP_SESSION=cinnamon XDG_SESSION_TYPE=x11
+unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME
+# Without proot, the X server and Cinnamon's parts run like the desktop's other programs
+export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}Xwayland:cinnamon:cinnamon-session:nemo-desktop:csd-*"
+width=${DD_WIDTH:-1280} height=${DD_HEIGHT:-720}
+number=7
+socket=/tmp/.X11-unix/X$number
+rm -f "$socket" "/tmp/.X$number-lock"
+mkdir -p /tmp/.X11-unix 2>/dev/null
+echo "== rossdesk-cinnamon: Xwayland :$number ${width}x${height} on $WAYLAND_DISPLAY as $(id -un)"
+Xwayland ":$number" -geometry "${width}x${height}" -fullscreen -noreset -nolisten tcp -ac \
+  > >(sed -u 's/^/[Xwayland] /') 2>&1 &
+xserver=$!
+for _ in $(seq 1 150); do [ -S "$socket" ] && break; sleep 0.1; done
+if [ ! -S "$socket" ]; then
+  echo "== rossdesk-cinnamon: the X server didn't start"
+  kill "$xserver" 2>/dev/null
+  exit 1
+fi
+export DISPLAY=:$number
+unset WAYLAND_DISPLAY   # Cinnamon's programs draw on the X server
+# Cinnamon's own settings, the first time only: no screen lock (there's no password check here), and twice the size
+# on a high-resolution tablet screen. What you change later is kept.
+mark=$HOME/.local/share/rossdesk/cinnamon-set
+if [ ! -e "$mark" ]; then
+  gsettings set org.cinnamon.desktop.screensaver lock-enabled false 2>/dev/null
+  gsettings set org.cinnamon.desktop.session idle-delay 0 2>/dev/null
+  gsettings set org.cinnamon.desktop.lockdown disable-lock-screen true 2>/dev/null
+  [ "$width" -ge 2200 ] && gsettings set org.cinnamon.desktop.interface scaling-factor 2 2>/dev/null
+  [ -d /usr/share/icons/Yaru-red-dark ] && gsettings set org.cinnamon.desktop.interface icon-theme Yaru-red-dark 2>/dev/null
+  mkdir -p "${mark%/*}" && : > "$mark"
+fi
+# Android's clipboard and keyboard (DroidDeck starts these on KDE only)
+/usr/local/bin/droiddeck-desktop-clipboard > >(sed -u 's/^/[clipboard] /') 2>&1 &
+helper=$!
+cinnamon-session --session cinnamon
+rc=$?
+echo "== rossdesk-cinnamon: Cinnamon ended ($rc)"
+kill "$helper" "$xserver" 2>/dev/null
+wait "$xserver" 2>/dev/null
+exit $rc

@@ -58,6 +58,7 @@ class DesktopLeaveTest(unittest.TestCase):
         self.assertNotIn("return-gaming", ENTRY)
         leave = (DESKTOP / "rossdesk-leave").read_text()
         self.assertIn("labwc --exit", leave)
+        self.assertIn("cinnamon-session-quit --logout --no-prompt", leave)
         call = shlex.split(leave.strip().splitlines()[-1])
         self.assertEqual(call[:2], ["exec", "dbus-send"])
         self.assertIn("--print-reply", call)

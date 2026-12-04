@@ -12,6 +12,8 @@ import java.security.SecureRandom
 object RossSignIn {
     const val PLASMA = "plasma"
     const val LXQT = "lxqt"
+    const val CINNAMON = "cinnamon"
+    private val DESKTOPS = setOf(PLASMA, LXQT, CINNAMON)
     const val DEFAULT_USER = "jacob"
 
     private fun prefs(context: Context) = context.getSharedPreferences("rossdesk_signin", Context.MODE_PRIVATE)
@@ -31,7 +33,7 @@ object RossSignIn {
     fun linuxHome(context: Context): String = user(context).let { if (it == "root") "/root" else "/home/$it" }
 
     fun desktop(context: Context): String =
-        if (prefs(context).getString("desktop", PLASMA) == LXQT) LXQT else PLASMA
+        prefs(context).getString("desktop", PLASMA)?.takeIf { it in DESKTOPS } ?: PLASMA
 
     fun showAtStart(context: Context): Boolean = prefs(context).getBoolean("showAtStart", true)
 
@@ -45,7 +47,7 @@ object RossSignIn {
     fun save(context: Context, user: String, desktop: String, showAtStart: Boolean) {
         prefs(context).edit()
             .putString("user", user)
-            .putString("desktop", if (desktop == LXQT) LXQT else PLASMA)
+            .putString("desktop", if (desktop in DESKTOPS) desktop else PLASMA)
             .putBoolean("showAtStart", showAtStart)
             .apply()
     }
