@@ -43,9 +43,25 @@ jobs:
 
       - name: Build package
         run: |
-          # name the version after the system it's built for: 2.12.0-1ubuntu26.04
-          sed -i 's/^DEB_VERSION="${VERSION}-1"$/DEB_VERSION="${VERSION}-1ubuntu26.04"/' build-deb.sh
-          grep -q '1ubuntu26.04' build-deb.sh
+          # name the version after the system it's built for: 2.12.0-2ubuntu26.04
+          sed -i 's/^DEB_VERSION="${VERSION}-1"$/DEB_VERSION="${VERSION}-2ubuntu26.04"/' build-deb.sh
+          grep -q '2ubuntu26.04' build-deb.sh
+          # the command is "rox", always with -n (a window of its own); "rox1" kept as a link
+          cat > /tmp/rox-cmd.sed <<'XEOF'
+            s|^# The command is "rox1", so this can be installed alongside Rox-Filer2|# The command is "rox" (rox1 also works). It always starts a copy of its own (-n):|
+            s|^# (which has its own "rox" command)\.|# asking a running copy to open the window fails inside RossDesk.|
+            s|^cat > "\$STAGE/usr/bin/rox1" <<'EOF'|cat > "$STAGE/usr/bin/rox" <<'EOF'|
+            s|^exec /usr/lib/rox1/ROX-Filer/AppRun "\$@"|exec /usr/lib/rox1/ROX-Filer/AppRun -n "$@"|
+            s|^chmod 755 "\$STAGE/usr/bin/rox1"|chmod 755 "$STAGE/usr/bin/rox"; ln -s rox "$STAGE/usr/bin/rox1"|
+            s|^Exec=rox1 %U|Exec=rox %U|
+            s|man1/rox1\.1\.gz"|man1/rox.1.gz"|
+            s|^ The command is "rox1", so this package can be installed alongside| The command is "rox" (rox1 also works), and it always opens a window|
+            s|^ Rox-Filer2\. It keeps its settings in Options-gtk3\.| of its own. It keeps its settings in Options-gtk3.|
+            s|^Maintainer: Jacob Ross$|Maintainer: Jacob Ross\nConflicts: rox-filer|
+          XEOF
+          sed -i -f /tmp/rox-cmd.sed build-deb.sh
+          grep -q 'AppRun -n "\$@"' build-deb.sh
+          grep -q 'Exec=rox %U' build-deb.sh
           ./build-deb.sh
 
       - name: Show package details
@@ -54,6 +70,8 @@ jobs:
             echo "== $f"
             dpkg-deb --info "$f" | sed -n '/Package:/,/Description:/p'
             dpkg-deb -f "$f" Depends | grep -q 'libxml2-16'
+            dpkg-deb -c "$f" | grep -q ' ./usr/bin/rox$'
+            dpkg-deb --fsys-tarfile "$f" | tar -xO ./usr/bin/rox | grep -q 'AppRun -n'
           done
 
       - uses: actions/upload-artifact@v4
@@ -81,4 +99,4 @@ jobs:
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
             --title "ROX-Filer 1 for Ubuntu 26.04 (RossDesk)" \
-            --notes "ROX-Filer 2.12.0 (GTK 3 port, rox1) built on Ubuntu 26.04 for ARM64 and AMD64. Install in RossDesk with: sudo apt install ./rox-filer1_2.12.0-1ubuntu26.04_arm64.deb"
+            --notes "ROX-Filer 2.12.0 (GTK 3 port, rox) built on Ubuntu 26.04 for ARM64 and AMD64. Install in RossDesk with: sudo apt install ./rox-filer1_2.12.0-2ubuntu26.04_arm64.deb. Start it with: rox"
