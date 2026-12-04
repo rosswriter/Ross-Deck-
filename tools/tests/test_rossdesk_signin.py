@@ -126,6 +126,14 @@ class DesktopChoiceTest(unittest.TestCase):
         app = (ROOT / "app/src/main/java/com/droiddeck/launcher/input/SessionClipboard.kt").read_text()
         self.assertIn('"session/guest-clipboard"', app)
 
+    def test_su_goes_back_to_the_user_from_root(self):
+        su = (DESKTOP / "rossdesk-su").read_text()
+        self.assertIn('/usr/bin/setpriv --reuid="$uid" --regid="$gid" --keep-groups', su)
+        self.assertIn("only root can become", su)
+        source = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionFiles.kt").read_text()
+        self.assertIn('"usr/local/bin/rossdesk-su" to "usr/local/bin/su"', source)
+        subprocess.run(["bash", "-n", str(DESKTOP / "rossdesk-su")], check=True)
+
     def test_scripts_parse(self):
         for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt"]:
             subprocess.run(["bash", "-n", str(DESKTOP / name)], check=True)
