@@ -1,0 +1,84 @@
+# ROX-Filer 1 (Jacob's GTK 3 port, github.com/rosswriter/github.com-rosswriter-ROX-Filer1-) built for
+# Ubuntu 26.04, the Linux inside RossDesk. Ubuntu 26.04 has libxml2-16 in place of Debian 13's libxml2, so the
+# Debian 13 packages from that repository won't install there. The packages are published as the release
+# "rox-filer1-ubuntu26.04" of this repository.
+
+name: ROX-Filer for Ubuntu 26.04
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/rox-filer.yml
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:26.04
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential pkg-config autoconf gettext dpkg-dev file ca-certificates git \
+            libgtk-3-dev libvte-2.91-dev libxml2-dev libsm-dev libice-dev libx11-dev \
+            shared-mime-info xsltproc docbook-xsl
+
+      - uses: actions/checkout@v4
+        with:
+          repository: rosswriter/github.com-rosswriter-ROX-Filer1-
+          ref: main
+
+      - name: Build package
+        run: |
+          # name the version after the system it's built for: 2.12.0-1ubuntu26.04
+          sed -i 's/^DEB_VERSION="${VERSION}-1"$/DEB_VERSION="${VERSION}-1ubuntu26.04"/' build-deb.sh
+          grep -q '1ubuntu26.04' build-deb.sh
+          ./build-deb.sh
+
+      - name: Show package details
+        run: |
+          for f in output/*.deb; do
+            echo "== $f"
+            dpkg-deb --info "$f" | sed -n '/Package:/,/Description:/p'
+            dpkg-deb -f "$f" Depends | grep -q 'libxml2-16'
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rox-filer1-ubuntu26.04-${{ matrix.arch }}
+          path: output/*.deb
+          if-no-files-found: error
+
+  publish:
+    needs: deb
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          cp built/*/*.deb .
+          sha256sum *.deb > SHA256SUMS
+          tag=rox-filer1-ubuntu26.04
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
+            --title "ROX-Filer 1 for Ubuntu 26.04 (RossDesk)" \
+            --notes "ROX-Filer 2.12.0 (GTK 3 port, rox1) built on Ubuntu 26.04 for ARM64 and AMD64. Install in RossDesk with: sudo apt install ./rox-filer1_2.12.0-1ubuntu26.04_arm64.deb"
