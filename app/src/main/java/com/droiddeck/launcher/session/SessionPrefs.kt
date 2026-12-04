@@ -1168,7 +1168,9 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("prootNoSeccomp", on).apply()
     }
 
-    fun nativeUserland(context: Context): Boolean = prefs(context).getBoolean("nativeUserland", true)
+    // RossDesk: proot unless "Run without proot" is turned on. Without proot, Linux reports every user as root (so the
+    // signed-in name, su and passwd can't work) and Konsole freezes after one command on Snapdragon tablets.
+    fun nativeUserland(context: Context): Boolean = prefs(context).getBoolean("nativeUserland", false)
 
     /** The session's long-lived programs run in worker processes Android does not count (GuestWorkers). */
     fun childProcessHandoff(context: Context): Boolean = prefs(context).getBoolean("childProcessHandoff", true)

@@ -32,7 +32,9 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
      Android user, which DroidDeck names "root" with the home /root. RossDesk names that user after you instead,
      with the home /home/NAME (made the first time, with copies of the folders you had in /root). sudo works as
      before, without a password. Signing in as root gives DroidDeck's old way back.
-   - The password only guards the sign-in screen (Linux itself has none).
+   - The password only guards the sign-in screen; "passwd" in a terminal sets the Linux one.
+   - "Run without proot (experimental)" is off unless you turn it on (DroidDeck has it on): without proot, Linux
+     reports everyone as root, so the signed-in name can't apply.
    - LXQt runs on labwc, as DroidDeck's own desktop did before KDE. The first time you choose it, it isn't
      installed yet: you get Plasma with a terminal installing LXQt with apt (from Ubuntu's own packages); sign in
      again afterwards.
