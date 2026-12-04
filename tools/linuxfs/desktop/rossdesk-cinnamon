@@ -48,14 +48,30 @@ if [ ! -S "$socket" ]; then
 fi
 export DISPLAY=:$number
 unset WAYLAND_DISPLAY   # Cinnamon's programs draw on the X server
+# The X server's real size: full screen, it takes the tablet's whole resolution, whatever -geometry said
+real=$(python3 -I -c '
+import ctypes, sys
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+d = x.XOpenDisplay(None)
+if d:
+    x.XDefaultScreen.argtypes = [ctypes.c_void_p]
+    x.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    s = x.XDefaultScreen(d)
+    print(x.XDisplayWidth(d, s))
+' 2>/dev/null)
+echo "== rossdesk-cinnamon: the X screen is ${real:-?} pixels wide"
 # Cinnamon's own settings, the first time only: no screen lock (there's no password check here), and twice the size
 # on a high-resolution tablet screen. What you change later is kept.
-mark=$HOME/.local/share/rossdesk/cinnamon-set
+mark=$HOME/.local/share/rossdesk/cinnamon-set-2
 if [ ! -e "$mark" ]; then
   gsettings set org.cinnamon.desktop.screensaver lock-enabled false 2>/dev/null
   gsettings set org.cinnamon.desktop.session idle-delay 0 2>/dev/null
   gsettings set org.cinnamon.desktop.lockdown disable-lock-screen true 2>/dev/null
-  [ "$width" -ge 2200 ] && gsettings set org.cinnamon.desktop.interface scaling-factor 2 2>/dev/null
+  if [ "${real:-$width}" -ge 2200 ] 2>/dev/null; then
+    gsettings set org.cinnamon.desktop.interface scaling-factor 2 2>/dev/null
+    echo "== rossdesk-cinnamon: doubled Cinnamon's size for the tablet's screen"
+  fi
   [ -d /usr/share/icons/Yaru-red-dark ] && gsettings set org.cinnamon.desktop.interface icon-theme Yaru-red-dark 2>/dev/null
   mkdir -p "${mark%/*}" && : > "$mark"
 fi
