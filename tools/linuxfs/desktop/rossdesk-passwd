@@ -1,0 +1,10 @@
+#!/bin/bash
+# RossDesk: passwd for the signed-in user. Linux's passwd must run as root to write /etc/shadow, and Android ignores
+# its set-user-ID bit, so for your own password this runs it through sudo (which doesn't ask for one). As root, or
+# with options, it is Linux's own passwd.
+me=$(id -un 2>/dev/null)
+if [ "$(id -u)" != 0 ] && { [ $# -eq 0 ] || { [ $# -eq 1 ] && [ "$1" = "$me" ]; }; }; then
+  echo "Changing the password for $me."
+  exec /usr/local/bin/sudo /usr/bin/passwd "$me"
+fi
+exec /usr/bin/passwd "$@"

@@ -45,6 +45,7 @@ object SessionFiles {
         "usr/local/bin/rossdesk-android-places" to "usr/local/bin/rossdesk-android-places",
         "usr/local/bin/rossdesk-clipboard-out" to "usr/local/bin/rossdesk-clipboard-out",
         "usr/local/bin/rossdesk-su" to "usr/local/bin/su",
+        "usr/local/bin/rossdesk-passwd" to "usr/local/bin/passwd",
         "usr/local/bin/rossdesk-lxqt" to "usr/local/bin/rossdesk-lxqt",
         "usr/local/bin/rossdesk-install-lxqt" to "usr/local/bin/rossdesk-install-lxqt",
         "usr/local/bin/rossdesk-leave" to "usr/local/bin/rossdesk-leave",

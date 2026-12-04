@@ -22,4 +22,15 @@ if [ ! -e "$home/.local/share/rossdesk/home-made" ]; then
   mkdir -p "$home/.local/share/rossdesk" && : > "$home/.local/share/rossdesk/home-made"
   echo "== rossdesk-account: made $home" >&2
 fi
+# Every session: the user in Ubuntu's admin groups (sudo, adm), as the first user of an Ubuntu install is, and a
+# shadow entry, so "passwd" can give the user a password of their own. (sudo here doesn't ask for one.)
+for g in sudo adm; do
+  file=$top/etc/group
+  grep -q "^$g:" "$file" 2>/dev/null || continue
+  grep -E -q "^$g:[^:]*:[^:]*:(.*,)?$user(,.*)?$" "$file" && continue
+  sed -i -E "s/^($g:[^:]*:[^:]*:)(.+)$/\1\2,$user/; s/^($g:[^:]*:[^:]*:)$/\1$user/" "$file"
+done
+if [ -f "$top/etc/shadow" ] && ! grep -q "^$user:" "$top/etc/shadow"; then
+  echo "$user:!:20000:0:99999:7:::" >> "$top/etc/shadow"
+fi
 echo "/home/$user"
