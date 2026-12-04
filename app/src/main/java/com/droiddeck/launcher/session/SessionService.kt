@@ -724,6 +724,8 @@ class SessionService : Service() {
         GameStorage.effective(this)?.let { guest.add("DD_LIBRARY_LABEL=" + it.label.replace('"', ' ')) }
         if (SessionState.mode == MODE_STEAM && SessionState.steamUi == "desktop") guest.add("DD_STEAM_UI=desktop")
         if (SessionPrefs.desktopAsUser(this)) guest.add("DD_DESKTOP_USER=1")
+        // RossDesk: a choice left by the last desktop's Log Out or Quit is for that one only
+        java.io.File(filesDir, "session/rossdesk-leave").delete()
         // RossDesk: who signed in, and which desktop
         guest.add("DD_LOGIN_USER=" + RossSignIn.user(this))
         guest.add("DD_DESKTOP_KIND=" + RossSignIn.desktop(this))

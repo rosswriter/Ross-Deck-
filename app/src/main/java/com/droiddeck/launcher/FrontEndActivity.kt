@@ -2400,6 +2400,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
         settingsMode?.let { hdrOn = SessionPrefs.hdr(this, it) }
         compatLaunchVisible = true
+        // RossDesk: a desktop that ended with "Log Out" asks for the sign-in screen, whatever the session's state says
+        if (intent?.getBooleanExtra(EXTRA_SIGN_IN, false) == true) {
+            intent.removeExtra(EXTRA_SIGN_IN)
+            signInSkipped = false
+            showSignIn = true
+        }
         // RossDesk: the app opens to the sign-in screen, never DroidDeck's own screen, unless the desktop is running
         // (then it comes straight back), Linux is still being installed, or "Settings" was chosen on the sign-in screen
         allFilesAccessMissing = com.droiddeck.launcher.files.AllFilesAccess.missing()
@@ -3868,6 +3874,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     companion object {
+        /** RossDesk: set by a desktop that ended with "Log Out": show the sign-in screen. */
+        const val EXTRA_SIGN_IN = "com.rossdesk.SIGN_IN"
         private val PROCESS = java.util.UUID.randomUUID().toString()
         private const val STATE_PROCESS = "process"
         private const val REQUEST_NOTIFICATIONS = 7103

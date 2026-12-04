@@ -20,8 +20,9 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
    - Steam is never started by itself. "Open at launch" offers only Never or Desktop, and is Desktop unless you set
      it to Never (an old setting of Steam opens the desktop too). Steam still runs when you choose it.
    - Leaving the desktop never starts Steam's Big Picture ("gaming mode"), however the desktop ended.
-   - The desktop's "Return to Gaming Mode" and Steam icons are gone; a "Leave the Desktop" icon logs out instead.
-   - When the desktop logs out cleanly, you land on Android's home screen.
+   - The desktop's "Return to Gaming Mode" and Steam icons are gone. "Log Out" goes back to RossDesk's sign-in, to
+     choose a desktop again (so does logging out from a desktop's own menu); "Quit to Android" goes to Android's home
+     screen. Both are on the desktop and in the menu.
 4. The app is called RossDesk and every push to `main` publishes it as a release, `RossDesk.apk`, under its own
    package name (`com.rossdesk.launcher`), so it installs beside DroidDeck rather than over it. Its Linux files are
    its own too: it downloads and sets up the desktop afresh on first start.

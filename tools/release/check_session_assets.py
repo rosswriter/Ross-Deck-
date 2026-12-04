@@ -37,6 +37,7 @@ def source_assets(overlay=OVERLAY):
         # RossDesk: signing in as an ordinary user, and the LXQt desktop
         for name in ['rossdesk-account', 'rossdesk-android-places', 'rossdesk-clipboard-out', 'rossdesk-su', 'rossdesk-passwd', 'rossdesk-lxqt', 'rossdesk-install-lxqt', 'rossdesk-xfce', 'rossdesk-install-xfce', 'rossdesk-leave']:
             result[desktop / name] = 'assets/linuxfs/usr/local/bin/' + name
+        result[desktop / 'rossdesk-quit.desktop'] = 'assets/linuxfs/usr/share/applications/rossdesk-quit.desktop'
         for path in sorted((desktop / 'lxqt').glob('*')):
             result[path] = 'assets/linuxfs/usr/local/share/rossdesk/lxqt/' + path.name
         result[overlay.parent.parent / 'mangoapp/mangoapp'] = 'assets/linuxfs/usr/local/bin/mangoapp'

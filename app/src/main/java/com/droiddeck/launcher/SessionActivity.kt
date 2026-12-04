@@ -3662,6 +3662,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     // RossDesk: Android's home screen, unless this app is the home screen (then it would only open the desktop again).
+    private fun backToSignIn() {
+        runCatching {
+            startActivity(Intent(this, FrontEndActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(FrontEndActivity.EXTRA_SIGN_IN, true))
+        }
+    }
+
     private fun leaveToAndroidHome() {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val target = runCatching { packageManager.resolveActivity(home, 0)?.activityInfo?.packageName }.getOrNull()
@@ -3681,8 +3689,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun showEnded(status: Int, hint: EndHint?) {
         if (status == 0 && hint?.evenOnSuccess != true) {
-            // RossDesk: the desktop logged out cleanly: back to Android's own home screen, not this app's
-            if (SessionState.mode == SessionService.MODE_DESKTOP) leaveToAndroidHome()
+            // RossDesk: the desktop logged out cleanly. "Quit to Android" goes to Android's own home screen; "Log Out", or
+            // logging out from the desktop's own menu, back to RossDesk's sign-in to choose a desktop again
+            if (SessionState.mode == SessionService.MODE_DESKTOP) {
+                val choice = runCatching {
+                    val file = java.io.File(filesDir, "session/rossdesk-leave")
+                    file.readText().trim().also { file.delete() }
+                }.getOrDefault("")
+                if (choice == "android") leaveToAndroidHome() else backToSignIn()
+            }
             finish()
             return
         }

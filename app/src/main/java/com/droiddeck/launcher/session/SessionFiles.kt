@@ -51,6 +51,7 @@ object SessionFiles {
         "usr/local/bin/rossdesk-xfce" to "usr/local/bin/rossdesk-xfce",
         "usr/local/bin/rossdesk-install-xfce" to "usr/local/bin/rossdesk-install-xfce",
         "usr/local/bin/rossdesk-leave" to "usr/local/bin/rossdesk-leave",
+        "usr/share/applications/rossdesk-quit.desktop" to "usr/share/applications/rossdesk-quit.desktop",
         "usr/local/share/rossdesk/lxqt/autostart" to "usr/local/share/rossdesk/lxqt/autostart",
         "usr/local/share/rossdesk/lxqt/rc.xml" to "usr/local/share/rossdesk/lxqt/rc.xml",
         "usr/local/share/rossdesk/lxqt/panel.conf" to "usr/local/share/rossdesk/lxqt/panel.conf",

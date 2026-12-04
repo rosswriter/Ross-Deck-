@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Quit to Android
+Comment=Leave this desktop and go back to Android's home screen
+Exec=/usr/local/bin/rossdesk-leave android
+Icon=system-shutdown
+Terminal=false
+Type=Application
+StartupNotify=false

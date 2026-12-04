@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Leave the Desktop
-Comment=Log out of the desktop and go back to Android's home screen
-Exec=/usr/local/bin/rossdesk-leave
+Name=Log Out
+Comment=Leave this desktop and go back to RossDesk's sign-in, to choose a desktop again
+Exec=/usr/local/bin/rossdesk-leave signin
 Icon=system-log-out
 Terminal=false
 Type=Application

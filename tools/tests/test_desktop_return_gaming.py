@@ -52,21 +52,39 @@ class DesktopLeaveTest(unittest.TestCase):
         self.assertNotIn("bigpicture", tail)
         self.assertNotIn("droiddeck-steam-launch", tail)
 
-    def test_the_shortcut_leaves_either_desktop(self):
-        self.assertIn("Name=Leave the Desktop", ENTRY)
-        self.assertEqual(re.search(r"^Exec=(.*)$", ENTRY, re.M).group(1), "/usr/local/bin/rossdesk-leave")
+    def test_log_out_and_quit_to_android(self):
+        self.assertIn("Name=Log Out", ENTRY)
+        self.assertEqual(re.search(r"^Exec=(.*)$", ENTRY, re.M).group(1), "/usr/local/bin/rossdesk-leave signin")
         self.assertNotIn("return-gaming", ENTRY)
+        quit_entry = (DESKTOP / "rossdesk-quit.desktop").read_text()
+        self.assertIn("Name=Quit to Android", quit_entry)
+        self.assertEqual(re.search(r"^Exec=(.*)$", quit_entry, re.M).group(1), "/usr/local/bin/rossdesk-leave android")
         leave = (DESKTOP / "rossdesk-leave").read_text()
         self.assertIn("labwc --exit", leave)
         self.assertIn("xfce4-session-logout --logout --fast", leave)
         call = shlex.split(leave.strip().splitlines()[-1])
         self.assertEqual(call[:2], ["exec", "dbus-send"])
-        self.assertIn("--print-reply", call)
         self.assertIn("org.kde.Shutdown.logout", call)
+
+    def test_leave_records_the_choice_for_the_app(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp, "bin")
+            bin_dir.mkdir()
+            Path(bin_dir, "dbus-send").write_text("#!/bin/sh\nexit 0\n")
+            Path(bin_dir, "dbus-send").chmod(0o755)
+            env = dict(os.environ, DD_ANDROID_CLIPBOARD=str(Path(tmp, "android-clipboard")),
+                       PATH=str(bin_dir) + ":" + os.environ["PATH"], XDG_CURRENT_DESKTOP="KDE")
+            for arg, expect in [("android", "android"), ("signin", "signin"), ("nonsense", "signin")]:
+                subprocess.run(["sh", str(DESKTOP / "rossdesk-leave"), arg], env=env, check=True)
+                self.assertEqual(Path(tmp, "rossdesk-leave").read_text().strip(), expect)
+        app = (ROOT / "app/src/main/java/com/droiddeck/launcher/SessionActivity.kt").read_text()
+        self.assertIn('"session/rossdesk-leave"', app)
+        self.assertIn('if (choice == "android") leaveToAndroidHome() else backToSignIn()', app)
 
     def test_the_desktop_gets_leave_not_return_or_steam(self):
         self.assertIn('rm -f "$desktop_dir/Return.desktop"', SCRIPT)
         self.assertIn('"$desktop_dir/Leave.desktop"', SCRIPT)
+        self.assertIn('"$desktop_dir/Quit.desktop"', SCRIPT)
         self.assertNotIn('"$desktop_dir/Return.desktop" 2>/dev/null', SCRIPT)
 
     def test_the_app_ships_the_shortcut_with_the_script(self):

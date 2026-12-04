@@ -187,15 +187,16 @@ if [ ! -e "$HOME/.config/droiddeck-desktop-icons" ]; then
   mkdir -p "$desktop_dir" "$HOME/.config"
   touch "$HOME/.config/droiddeck-desktop-icons"
 fi
-# RossDesk: no "Return to Gaming Mode" or Steam on the desktop; a "Leave the Desktop" icon instead (it logs out, and
-# the app goes back to Android's home screen)
+# RossDesk: no "Return to Gaming Mode" or Steam on the desktop; "Log Out" (back to RossDesk's sign-in) and "Quit to
+# Android" (back to Android's home screen) instead
 rm -f "$desktop_dir/Return.desktop"
 if [ -f "$desktop_dir/steam.desktop" ] && cmp -s "$desktop_dir/steam.desktop" /usr/share/applications/steamdeck-steam.desktop; then
   rm -f "$desktop_dir/steam.desktop"
 fi
 if [ -d "$desktop_dir" ]; then
   cp -f /usr/share/applications/droiddeck-return-gaming.desktop "$desktop_dir/Leave.desktop" 2>/dev/null
-  chmod +x "$desktop_dir/Leave.desktop" 2>/dev/null
+  cp -f /usr/share/applications/rossdesk-quit.desktop "$desktop_dir/Quit.desktop" 2>/dev/null
+  chmod +x "$desktop_dir/Leave.desktop" "$desktop_dir/Quit.desktop" 2>/dev/null
 fi
 if command -v flatpak >/dev/null 2>&1 && [ ! -d /var/lib/pacman ]; then
   FLATPAK_BWRAP=/usr/local/bin/droiddeck-bwrap flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 &
