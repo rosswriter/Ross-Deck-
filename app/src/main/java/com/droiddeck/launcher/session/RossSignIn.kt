@@ -35,6 +35,13 @@ object RossSignIn {
 
     fun showAtStart(context: Context): Boolean = prefs(context).getBoolean("showAtStart", true)
 
+    /** In a window (the tablet's desktop or split-screen mode), keep Android's caption with its window buttons. */
+    fun windowButtons(context: Context): Boolean = prefs(context).getBoolean("windowButtons", true)
+
+    fun setWindowButtons(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("windowButtons", on).apply()
+    }
+
     fun save(context: Context, user: String, desktop: String, showAtStart: Boolean) {
         prefs(context).edit()
             .putString("user", user)

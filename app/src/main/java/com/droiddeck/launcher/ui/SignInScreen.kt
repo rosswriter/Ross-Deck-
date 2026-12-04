@@ -70,6 +70,7 @@ fun SignInScreen(
     var user by remember { mutableStateOf(RossSignIn.user(context)) }
     var desktop by remember { mutableStateOf(RossSignIn.desktop(context)) }
     var showAtStart by remember { mutableStateOf(RossSignIn.showAtStart(context)) }
+    var windowButtons by remember { mutableStateOf(RossSignIn.windowButtons(context)) }
     var password by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     var settingPassword by remember { mutableStateOf(false) }
@@ -144,6 +145,16 @@ fun SignInScreen(
                     Checkbox(checked = showAtStart, onCheckedChange = { showAtStart = it },
                         colors = CheckboxDefaults.colors(checkedColor = Accent, uncheckedColor = Muted))
                     Text("Show this screen when RossDesk opens", color = Ink, fontSize = 15.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+                    windowButtons = !windowButtons; RossSignIn.setWindowButtons(context, windowButtons)
+                }) {
+                    Checkbox(checked = windowButtons, onCheckedChange = { windowButtons = it; RossSignIn.setWindowButtons(context, it) },
+                        colors = CheckboxDefaults.colors(checkedColor = Accent, uncheckedColor = Muted))
+                    Column {
+                        Text("Keep the window buttons", color = Ink, fontSize = 15.sp)
+                        Text("Minimise, maximise and windowed, when RossDesk is in a window", color = Muted, fontSize = 13.sp)
+                    }
                 }
                 problem?.let { Text(it, color = Problem, fontSize = 15.sp) }
                 Button(

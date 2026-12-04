@@ -5911,6 +5911,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         updatePointerCapture()
+        if (hasWindowFocus() && !pipUi) goFullscreen()  // RossDesk: window buttons follow the window
     }
 
     private var platformPointerShown: Boolean? = null
@@ -7261,6 +7262,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun goFullscreen() {
+        // RossDesk: in a window (the tablet's desktop or split-screen mode) Android's bars stay, so the window keeps its
+        // caption - minimise, maximise and windowed/full screen - unless "Keep the window buttons" is off
+        if (isInMultiWindowMode && com.droiddeck.launcher.session.RossSignIn.windowButtons(this)) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            return
+        }
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 or View.SYSTEM_UI_FLAG_FULLSCREEN
