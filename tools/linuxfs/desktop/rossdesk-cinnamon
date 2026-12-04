@@ -13,10 +13,32 @@ socket=/tmp/.X11-unix/X$number
 rm -f "$socket" "/tmp/.X$number-lock"
 mkdir -p /tmp/.X11-unix 2>/dev/null
 echo "== rossdesk-cinnamon: Xwayland :$number ${width}x${height} on $WAYLAND_DISPLAY as $(id -un)"
-# -nolock: the X server claims its number with a lock file made by a hard link, which Android forbids in app storage
-# ("Linking lock file ... failed: Operation not permitted"); nothing else here takes the number
-Xwayland ":$number" -geometry "${width}x${height}" -fullscreen -noreset -nolock -nolisten tcp -ac \
-  > >(sed -u 's/^/[Xwayland] /') 2>&1 &
+# The X server is handed its sockets, as KWin does for its own Xwayland: given them with -listenfd it skips the lock
+# file it would otherwise make with a hard link, which Android forbids in app storage ("Linking lock file ... failed:
+# Operation not permitted"; -nolock is for root only)
+python3 -I -c '
+import os, socket, sys
+number, width, height = sys.argv[1:4]
+path = "/tmp/.X11-unix/X" + number
+fds, sockets = [], []
+for address in (path, "\0" + path):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.bind(address)
+    except OSError as error:
+        print("[Xwayland] no socket at %r: %s" % (address, error), flush=True)
+        continue
+    s.listen(64)
+    sockets.append(s)  # kept open until Xwayland takes them over
+    os.set_inheritable(s.fileno(), True)
+    fds.append(s.fileno())
+if not fds:
+    sys.exit("[Xwayland] no socket for display :" + number)
+args = ["Xwayland", ":" + number, "-geometry", width + "x" + height, "-fullscreen", "-noreset", "-nolisten", "tcp", "-ac"]
+for fd in fds:
+    args += ["-listenfd", str(fd)]
+os.execvp("Xwayland", args)
+' "$number" "$width" "$height" > >(sed -u 's/^/[Xwayland] /') 2>&1 &
 xserver=$!
 for _ in $(seq 1 150); do [ -S "$socket" ] && break; sleep 0.1; done
 if [ ! -S "$socket" ]; then
