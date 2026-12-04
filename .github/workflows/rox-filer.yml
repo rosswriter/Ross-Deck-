@@ -57,7 +57,6 @@ jobs:
             s|man1/rox1\.1\.gz"|man1/rox.1.gz"|
             s|^ The command is "rox1", so this package can be installed alongside| The command is "rox" (rox1 also works), and it always opens a window|
             s|^ Rox-Filer2\. It keeps its settings in Options-gtk3\.| of its own. It keeps its settings in Options-gtk3.|
-            s|^Maintainer: Jacob Ross$|Maintainer: Jacob Ross\nConflicts: rox-filer|
           XEOF
           sed -i -f /tmp/rox-cmd.sed build-deb.sh
           grep -q 'AppRun -n "\$@"' build-deb.sh
