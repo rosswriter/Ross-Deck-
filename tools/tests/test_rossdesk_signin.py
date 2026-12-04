@@ -82,12 +82,12 @@ class DesktopChoiceTest(unittest.TestCase):
         self.assertIn('if command -v labwc >/dev/null 2>&1 && command -v lxqt-panel', tail)
         self.assertIn("dbus-run-session -- /usr/local/bin/rossdesk-$desktop_start", tail)
         self.assertIn("/usr/local/bin/rossdesk-install-%s", tail)
-        self.assertIn("command -v cinnamon-session >/dev/null 2>&1 && command -v Xwayland", tail)
+        self.assertIn("command -v xfce4-session >/dev/null 2>&1 && command -v Xwayland", tail)
 
     def test_the_app_stages_the_new_files(self):
         source = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionFiles.kt").read_text()
         for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-clipboard-out", "rossdesk-lxqt",
-                     "rossdesk-cinnamon", "rossdesk-install-cinnamon", "rossdesk-install-lxqt", "rossdesk-leave"]:
+                     "rossdesk-xfce", "rossdesk-install-xfce", "rossdesk-install-lxqt", "rossdesk-leave"]:
             self.assertIn(f'"usr/local/bin/{name}" to "usr/local/bin/{name}"', source)
             self.assertTrue((DESKTOP / name).is_file())
         for name in ["autostart", "rc.xml", "panel.conf", "lxqt.conf"]:
@@ -97,7 +97,7 @@ class DesktopChoiceTest(unittest.TestCase):
     def test_the_session_status_is_the_desktop_s(self):
         tail = SCRIPT[SCRIPT.index("as_user="):SCRIPT.index("exit $rc")]
         for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3"),
-                                    ("cinnamon", False, "plasma:3")]:
+                                    ("xfce", False, "plasma:3")]:
             with tempfile.TemporaryDirectory() as tmp:
                 stubs = ('dbus-run-session() { case $2 in startplasma-wayland) echo plasma; return 3 ;; *) echo lxqt; return 5 ;; esac; }\n'
                          'command() { case $2 in labwc|lxqt-panel) %s ;; *) builtin command "$@" ;; esac; }\n' % ("return 0" if labwc else "return 1"))
@@ -137,15 +137,15 @@ class DesktopChoiceTest(unittest.TestCase):
         self.assertIn('"usr/local/bin/rossdesk-su" to "usr/local/bin/su"', source)
         subprocess.run(["bash", "-n", str(DESKTOP / "rossdesk-su")], check=True)
 
-    def test_cinnamon_s_x_server_needs_no_lock_file(self):
+    def test_xfce_s_x_server_needs_no_lock_file(self):
         # Android refuses the hard link Xwayland makes its lock file with
-        script = (DESKTOP / "rossdesk-cinnamon").read_text()
+        script = (DESKTOP / "rossdesk-xfce").read_text()
         self.assertIn('"-listenfd"', script)
         self.assertNotIn("-nolock", script.split("-nolock is for root only")[-1])
 
     def test_scripts_parse(self):
         for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt",
-                     "rossdesk-cinnamon", "rossdesk-install-cinnamon", "rossdesk-clipboard-out"]:
+                     "rossdesk-xfce", "rossdesk-install-xfce", "rossdesk-clipboard-out"]:
             subprocess.run(["bash", "-n", str(DESKTOP / name)], check=True)
         subprocess.run(["sh", "-n", str(DESKTOP / "rossdesk-leave")], check=True)
 

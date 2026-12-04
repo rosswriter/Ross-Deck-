@@ -1,18 +1,20 @@
 #!/bin/bash
-# RossDesk: the Cinnamon desktop. Cinnamon runs only on X11, so this starts a full-screen X server (Xwayland, rootful)
-# in the app's window and Cinnamon on it. Run by droiddeck-desktop, as the signed-in user, in place of
-# startplasma-wayland; ends when Cinnamon does ("Leave the Desktop" logs out of it).
+# RossDesk: the Xfce desktop, set up as Xubuntu's. Xfce runs on X11, so this starts a full-screen X server (Xwayland,
+# rootful) in the app's window and Xfce on it. Run by droiddeck-desktop, as the signed-in user, in place of
+# startplasma-wayland; ends when Xfce does ("Leave the Desktop" logs out of it).
 set -u
-export XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_DESKTOP=cinnamon DESKTOP_SESSION=cinnamon XDG_SESSION_TYPE=x11
+export XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_DESKTOP=xubuntu DESKTOP_SESSION=xubuntu XDG_SESSION_TYPE=x11
+# Xubuntu's own defaults (panel with Whisker Menu, Greybird look) come from xubuntu-default-settings
+[ -d /etc/xdg/xdg-xubuntu ] && export XDG_CONFIG_DIRS=/etc/xdg/xdg-xubuntu:${XDG_CONFIG_DIRS:-/etc/xdg}
 unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME
-# Without proot, the X server and Cinnamon's parts run like the desktop's other programs
-export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}Xwayland:cinnamon:cinnamon-session:nemo-desktop:csd-*"
+# Without proot, the X server and Xfce's parts run like the desktop's other programs
+export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}Xwayland:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar"
 width=${DD_WIDTH:-1280} height=${DD_HEIGHT:-720}
 number=7
 socket=/tmp/.X11-unix/X$number
 rm -f "$socket" "/tmp/.X$number-lock"
 mkdir -p /tmp/.X11-unix 2>/dev/null
-echo "== rossdesk-cinnamon: Xwayland :$number ${width}x${height} on $WAYLAND_DISPLAY as $(id -un)"
+echo "== rossdesk-xfce: Xwayland :$number ${width}x${height} on $WAYLAND_DISPLAY as $(id -un)"
 # The X server is handed its sockets, as KWin does for its own Xwayland: given them with -listenfd it skips the lock
 # file it would otherwise make with a hard link, which Android forbids in app storage ("Linking lock file ... failed:
 # Operation not permitted"; -nolock is for root only)
@@ -42,12 +44,12 @@ os.execvp("Xwayland", args)
 xserver=$!
 for _ in $(seq 1 150); do [ -S "$socket" ] && break; sleep 0.1; done
 if [ ! -S "$socket" ]; then
-  echo "== rossdesk-cinnamon: the X server didn't start"
+  echo "== rossdesk-xfce: the X server didn't start"
   kill "$xserver" 2>/dev/null
   exit 1
 fi
 export DISPLAY=:$number
-unset WAYLAND_DISPLAY   # Cinnamon's programs draw on the X server
+unset WAYLAND_DISPLAY   # Xfce's programs draw on the X server
 # The X server's real size: full screen, it takes the tablet's whole resolution, whatever -geometry said
 real=$(python3 -I -c '
 import ctypes, sys
@@ -60,27 +62,26 @@ if d:
     s = x.XDefaultScreen(d)
     print(x.XDisplayWidth(d, s))
 ' 2>/dev/null)
-echo "== rossdesk-cinnamon: the X screen is ${real:-?} pixels wide"
-# Cinnamon's own settings, the first time only: no screen lock (there's no password check here), and twice the size
-# on a high-resolution tablet screen. What you change later is kept.
-mark=$HOME/.local/share/rossdesk/cinnamon-set-2
+echo "== rossdesk-xfce: the X screen is ${real:-?} pixels wide"
+# Xfce's own settings, the first time only: twice the size on a high-resolution tablet screen, the window manager's
+# large frames to match, and no compositing (drawing is in software here, so effects only slow it). What you change
+# later is kept.
+mark=$HOME/.local/share/rossdesk/xfce-set
 if [ ! -e "$mark" ]; then
-  gsettings set org.cinnamon.desktop.screensaver lock-enabled false 2>/dev/null
-  gsettings set org.cinnamon.desktop.session idle-delay 0 2>/dev/null
-  gsettings set org.cinnamon.desktop.lockdown disable-lock-screen true 2>/dev/null
   if [ "${real:-$width}" -ge 2200 ] 2>/dev/null; then
-    gsettings set org.cinnamon.desktop.interface scaling-factor 2 2>/dev/null
-    echo "== rossdesk-cinnamon: doubled Cinnamon's size for the tablet's screen"
+    xfconf-query -c xsettings -p /Gdk/WindowScalingFactor -n -t int -s 2 2>/dev/null
+    xfconf-query -c xfwm4 -p /general/theme -n -t string -s Default-xhdpi 2>/dev/null
+    echo "== rossdesk-xfce: doubled Xfce's size for the tablet's screen"
   fi
-  [ -d /usr/share/icons/Yaru-red-dark ] && gsettings set org.cinnamon.desktop.interface icon-theme Yaru-red-dark 2>/dev/null
+  xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false 2>/dev/null
   mkdir -p "${mark%/*}" && : > "$mark"
 fi
 # Android's clipboard and keyboard (DroidDeck starts these on KDE only)
 /usr/local/bin/droiddeck-desktop-clipboard > >(sed -u 's/^/[clipboard] /') 2>&1 &
 helper=$!
-cinnamon-session --session cinnamon
+xfce4-session
 rc=$?
-echo "== rossdesk-cinnamon: Cinnamon ended ($rc)"
+echo "== rossdesk-xfce: Xfce ended ($rc)"
 kill "$helper" "$xserver" 2>/dev/null
 wait "$xserver" 2>/dev/null
 exit $rc

@@ -139,7 +139,7 @@ fun SignInScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         DesktopChoice("KDE Plasma", "Full desktop", desktop == RossSignIn.PLASMA, Modifier.weight(1f)) { desktop = RossSignIn.PLASMA }
                         DesktopChoice("LXQt", "Light and quick", desktop == RossSignIn.LXQT, Modifier.weight(1f)) { desktop = RossSignIn.LXQT }
-                        DesktopChoice("Cinnamon", "Classic, on X11", desktop == RossSignIn.CINNAMON, Modifier.weight(1f)) { desktop = RossSignIn.CINNAMON }
+                        DesktopChoice("Xfce", "Xubuntu's desktop", desktop == RossSignIn.XFCE, Modifier.weight(1f)) { desktop = RossSignIn.XFCE }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { showAtStart = !showAtStart }) {

@@ -12,8 +12,8 @@ import java.security.SecureRandom
 object RossSignIn {
     const val PLASMA = "plasma"
     const val LXQT = "lxqt"
-    const val CINNAMON = "cinnamon"
-    private val DESKTOPS = setOf(PLASMA, LXQT, CINNAMON)
+    const val XFCE = "xfce"
+    private val DESKTOPS = setOf(PLASMA, LXQT, XFCE)
     const val DEFAULT_USER = "jacob"
 
     private fun prefs(context: Context) = context.getSharedPreferences("rossdesk_signin", Context.MODE_PRIVATE)
@@ -33,7 +33,8 @@ object RossSignIn {
     fun linuxHome(context: Context): String = user(context).let { if (it == "root") "/root" else "/home/$it" }
 
     fun desktop(context: Context): String =
-        prefs(context).getString("desktop", PLASMA)?.takeIf { it in DESKTOPS } ?: PLASMA
+        // RossDesk: Cinnamon, which came before Xfce, now means Xfce
+        prefs(context).getString("desktop", PLASMA)?.let { if (it == "cinnamon") XFCE else it }?.takeIf { it in DESKTOPS } ?: PLASMA
 
     fun showAtStart(context: Context): Boolean = prefs(context).getBoolean("showAtStart", true)
 
