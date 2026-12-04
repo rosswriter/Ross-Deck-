@@ -3209,7 +3209,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun applyFollowOrientation(config: android.content.res.Configuration) {
-        val wanted = SessionPrefs.windowOrientation(this, SessionState.followScreen, config.smallestScreenWidthDp, SessionState.mode)
+        // RossDesk: no orientation of its own while in a window that keeps its buttons, so it can be resized freely
+        val windowed = isInMultiWindowMode && com.droiddeck.launcher.session.RossSignIn.windowButtons(this)
+        val wanted = if (windowed) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            else SessionPrefs.windowOrientation(this, SessionState.followScreen, config.smallestScreenWidthDp, SessionState.mode)
         if (requestedOrientation != wanted) requestedOrientation = wanted
     }
 
@@ -7265,10 +7268,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // RossDesk: in a window (the tablet's desktop or split-screen mode) Android's bars stay, so the window keeps its
         // caption - minimise, maximise and windowed/full screen - unless "Keep the window buttons" is off
         if (isInMultiWindowMode && com.droiddeck.launcher.session.RossSignIn.windowButtons(this)) {
+            // the theme asks for full screen too (FLAG_FULLSCREEN), which also hides the caption; and a window locked
+            // to landscape can't be resized freely
+            @Suppress("DEPRECATION")
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            if (Build.VERSION.SDK_INT >= 30) window.insetsController?.show(android.view.WindowInsets.Type.systemBars())
+            if (requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             return
         }
+        @Suppress("DEPRECATION")
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        if (requestedOrientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+            applyFollowOrientation(resources.configuration)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 or View.SYSTEM_UI_FLAG_FULLSCREEN
