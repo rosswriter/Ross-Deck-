@@ -100,7 +100,7 @@ class DesktopChoiceTest(unittest.TestCase):
                                     ("xfce", False, "plasma:3")]:
             with tempfile.TemporaryDirectory() as tmp:
                 stubs = ('dbus-run-session() { case $2 in startplasma-wayland) echo plasma; return 3 ;; *) echo lxqt; return 5 ;; esac; }\n'
-                         'command() { case $2 in labwc|lxqt-panel) %s ;; *) builtin command "$@" ;; esac; }\n' % ("return 0" if labwc else "return 1"))
+                         'command() { case $2 in labwc|lxqt-panel|xfce4-session|Xwayland) %s ;; *) builtin command "$@" ;; esac; }\n' % ("return 0" if labwc else "return 1"))
                 tail = tail.replace("/usr/local/bin/droiddeck-pipewire", ":")
                 out = subprocess.run(["bash", "-c", stubs + "HOME=" + tmp + "\ndesktop_kind=" + kind + "\n" + tail + 'echo "rc=$rc"'],
                                      capture_output=True, text=True).stdout.splitlines()
@@ -142,6 +142,13 @@ class DesktopChoiceTest(unittest.TestCase):
         script = (DESKTOP / "rossdesk-xfce").read_text()
         self.assertIn('"-listenfd"', script)
         self.assertNotIn("-nolock", script.split("-nolock is for root only")[-1])
+
+    def test_xfce_s_programs_use_the_x_server(self):
+        # Wayland-capable toolkits fell back to the app's own "wayland-0", leaving the X screen dark
+        script = (DESKTOP / "rossdesk-xfce").read_text()
+        for setting in ["GDK_BACKEND=x11", "QT_QPA_PLATFORM=xcb", "WAYLAND_DISPLAY=rossdesk-x11-session-no-wayland"]:
+            self.assertIn(setting, script)
+        self.assertNotIn("\nunset WAYLAND_DISPLAY", script)
 
     def test_scripts_parse(self):
         for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt",

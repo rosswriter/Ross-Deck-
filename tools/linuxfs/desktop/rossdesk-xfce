@@ -49,7 +49,12 @@ if [ ! -S "$socket" ]; then
   exit 1
 fi
 export DISPLAY=:$number
-unset WAYLAND_DISPLAY   # Xfce's programs draw on the X server
+# Xfce's programs draw on the X server. Unsetting WAYLAND_DISPLAY isn't enough: Wayland-capable toolkits then look
+# for "wayland-0", which here is the app's own display, and Xfce's panel and desktop went there (out of sight; the X
+# screen stayed dark and took no pointer). So every toolkit is told X11, and the Wayland name leads nowhere.
+export WAYLAND_DISPLAY=rossdesk-x11-session-no-wayland
+export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 CLUTTER_BACKEND=x11 MOZ_ENABLE_WAYLAND=0
+export ELECTRON_OZONE_PLATFORM_HINT=x11
 # The X server's real size: full screen, it takes the tablet's whole resolution, whatever -geometry said
 real=$(python3 -I -c '
 import ctypes, sys
@@ -76,6 +81,24 @@ if [ ! -e "$mark" ]; then
   xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false 2>/dev/null
   mkdir -p "${mark%/*}" && : > "$mark"
 fi
+# Background services other desktops start for themselves (KDE Connect, file indexing, Evolution's alarms,
+# Bluetooth, a screensaver that would lock with no password check here): not in Xfce. Each gets a copy in the user's
+# autostart with NotShowIn=XFCE, so KDE still starts them; a copy the user made themselves is left alone.
+mkdir -p "$HOME/.config/autostart"
+for entry in "${ROSSDESK_AUTOSTART:-/etc/xdg/autostart}"/*.desktop; do
+  [ -f "$entry" ] || continue
+  name=${entry##*/}
+  case $name in
+    *kdeconnect*|baloo*|*[Ee]volution*|blueman*|localsearch*|tracker*|xfce4-screensaver*|xscreensaver*|light-locker*|*geoclue*|\
+    org.kde.discover*|*print-applet*|*orca*|*xdg-user-dirs-kde*) ;;
+    *) continue ;;
+  esac
+  own=$HOME/.config/autostart/$name
+  if [ ! -e "$own" ] || grep -q '^X-RossDesk-Trimmed=1' "$own"; then
+    sed '/^NotShowIn=/d; /^X-RossDesk-Trimmed=/d; 0,/^\[Desktop Entry\]/s//[Desktop Entry]\nNotShowIn=XFCE;\nX-RossDesk-Trimmed=1/' \
+      "$entry" > "$own"
+  fi
+done
 # Android's clipboard and keyboard (DroidDeck starts these on KDE only)
 /usr/local/bin/droiddeck-desktop-clipboard > >(sed -u 's/^/[clipboard] /') 2>&1 &
 helper=$!
