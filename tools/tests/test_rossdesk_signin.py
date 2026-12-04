@@ -137,6 +137,10 @@ class DesktopChoiceTest(unittest.TestCase):
         self.assertIn('"usr/local/bin/rossdesk-su" to "usr/local/bin/su"', source)
         subprocess.run(["bash", "-n", str(DESKTOP / "rossdesk-su")], check=True)
 
+    def test_cinnamon_s_x_server_needs_no_lock_file(self):
+        # Android refuses the hard link Xwayland makes its lock file with
+        self.assertIn(" -nolock ", (DESKTOP / "rossdesk-cinnamon").read_text())
+
     def test_scripts_parse(self):
         for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt",
                      "rossdesk-cinnamon", "rossdesk-install-cinnamon", "rossdesk-clipboard-out"]:

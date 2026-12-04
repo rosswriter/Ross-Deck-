@@ -13,7 +13,9 @@ socket=/tmp/.X11-unix/X$number
 rm -f "$socket" "/tmp/.X$number-lock"
 mkdir -p /tmp/.X11-unix 2>/dev/null
 echo "== rossdesk-cinnamon: Xwayland :$number ${width}x${height} on $WAYLAND_DISPLAY as $(id -un)"
-Xwayland ":$number" -geometry "${width}x${height}" -fullscreen -noreset -nolisten tcp -ac \
+# -nolock: the X server claims its number with a lock file made by a hard link, which Android forbids in app storage
+# ("Linking lock file ... failed: Operation not permitted"); nothing else here takes the number
+Xwayland ":$number" -geometry "${width}x${height}" -fullscreen -noreset -nolock -nolisten tcp -ac \
   > >(sed -u 's/^/[Xwayland] /') 2>&1 &
 xserver=$!
 for _ in $(seq 1 150); do [ -S "$socket" ] && break; sleep 0.1; done
