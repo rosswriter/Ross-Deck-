@@ -49,6 +49,9 @@ object SessionFiles {
         "usr/local/bin/rossdesk-lxqt" to "usr/local/bin/rossdesk-lxqt",
         "usr/local/bin/rossdesk-install-lxqt" to "usr/local/bin/rossdesk-install-lxqt",
         "usr/local/bin/rossdesk-leave" to "usr/local/bin/rossdesk-leave",
+        // RossDesk: MATE and Xfce, on the app's X server
+        "usr/local/bin/rossdesk-x11" to "usr/local/bin/rossdesk-x11",
+        "usr/local/bin/rossdesk-install-x11" to "usr/local/bin/rossdesk-install-x11",
         "usr/share/applications/rossdesk-quit.desktop" to "usr/share/applications/rossdesk-quit.desktop",
         "usr/local/share/rossdesk/lxqt/autostart" to "usr/local/share/rossdesk/lxqt/autostart",
         "usr/local/share/rossdesk/lxqt/rc.xml" to "usr/local/share/rossdesk/lxqt/rc.xml",

@@ -853,6 +853,10 @@ class SessionService : Service() {
         deviceControls.attach(this)
         deviceControls.publish()
         components.add(deviceControls)
+        // RossDesk: MATE and Xfce draw on RossDesk's own X server, in a window of its own
+        if (SessionState.mode == MODE_DESKTOP && RossSignIn.x11(this)) {
+            components.add(X11DisplayComponent(File(sessionDir, "x11.log")).also { it.attach(this) })
+        }
         if (gen != sessionGen || !SessionState.running) {
             Log.i(TAG, "session stopped while it was starting; not launching it")
             abandonStart(gen, sessionDir)

@@ -36,12 +36,20 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
    - The password only guards the sign-in screen; "passwd" in a terminal sets the Linux one.
    - "Run without proot (experimental)" is off unless you turn it on (DroidDeck has it on): without proot, Linux
      reports everyone as root, so the signed-in name can't apply.
-   - Cinnamon and Xfce (X11 desktops, on a full-screen Xwayland in the app's window) were tried and dropped: they
-     didn't run well enough here. KDE Plasma and LXQt are the two desktops.
+   - MATE and Xfce are X11 desktops, on RossDesk's own X server: Termux:X11's (GPL-3; its library "lorie" from the
+     commit in `tools/x11/lorie.env`, adapted by `tools/x11/patch_lorie.py` and built by
+     `.github/workflows/x11-lorie.yml` into `app/libs/lorie.aar`). The app starts the X server with the session and
+     shows it in a window of its own, "RossDesk X11", with Termux:X11's touch, keyboard, clipboard and display
+     settings; Linux sees it as display :0. On a large screen the X screen starts at half the tablet's resolution
+     (Termux:X11's "scaled" 200%), which you can change in its settings. The first time you choose MATE or Xfce, a
+     terminal on the X server installs it with apt, and it starts when that closes. (An earlier Xfce and Cinnamon on
+     Xwayland, in the Wayland window, were too slow and were dropped.)
    - LXQt runs on labwc, as DroidDeck's own desktop did before KDE. The first time you choose it, it isn't
      installed yet: you get Plasma with a terminal installing LXQt with apt (from Ubuntu's own packages); sign in
      again afterwards.
 
 ## Licence
 
-GPL-3.0, as DroidDeck: see `LICENSE`. The source of every build is this repository.
+GPL-3.0, as DroidDeck: see `LICENSE`. The source of every build is this repository. The X server in
+`app/libs/lorie.aar` is Termux:X11's (GPL-3.0, github.com/termux/termux-x11); its patched source is published beside
+it, in this repository's release `x11-lorie-<commit>`.

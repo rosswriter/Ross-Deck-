@@ -63,7 +63,7 @@ private val Problem = Color(0xFFFF8A80)
 
 /**
  * RossDesk: the sign-in screen shown before the Linux desktop starts - the user's name, the password if one is set,
- * and KDE Plasma or LXQt. It fills the screen, like a desktop's login screen. [onSignIn] runs once the choices are
+ * and KDE Plasma, LXQt, MATE or Xfce. It fills the screen, like a desktop's login screen. [onSignIn] runs once the choices are
  * saved; [onSettings] shows DroidDeck's own screen (its settings); Back ([onBack]) leaves for Android's home screen.
  * While Android hasn't given RossDesk access to all files, it says so first, with the button that asks.
  */
@@ -158,6 +158,11 @@ fun SignInScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         DesktopChoice("KDE Plasma", "Full desktop", desktop == RossSignIn.PLASMA, Modifier.weight(1f)) { desktop = RossSignIn.PLASMA }
                         DesktopChoice("LXQt", "Light and quick", desktop == RossSignIn.LXQT, Modifier.weight(1f)) { desktop = RossSignIn.LXQT }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        DesktopChoice("MATE (X11)", "Classic and fast", desktop == RossSignIn.MATE, Modifier.weight(1f)) { desktop = RossSignIn.MATE }
+                        DesktopChoice("Xfce (X11)", "Light, as Xubuntu", desktop == RossSignIn.XFCE, Modifier.weight(1f)) { desktop = RossSignIn.XFCE }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { showAtStart = !showAtStart }) {

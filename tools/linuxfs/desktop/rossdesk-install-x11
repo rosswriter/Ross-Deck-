@@ -1,0 +1,34 @@
+#!/bin/bash
+# RossDesk: installs an X11 desktop, MATE or Xfce (as Xubuntu has it), with apt, in a terminal on RossDesk's X server.
+# Started by rossdesk-x11 the first time that desktop is chosen; the desktop starts once this window closes. The
+# desktop itself, then the extras one by one, so a name a release lacks doesn't stop the rest. No screen locker
+# (there is no password check here) and no login manager (RossDesk's sign-in is that).
+kind=${1:-mate}
+case $kind in
+  xfce)
+    title="Xfce (as Xubuntu has it)"
+    packages=(xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal)
+    extras=(xfce4-whiskermenu-plugin xubuntu-default-settings greybird-gtk-theme elementary-xfce-icon-theme
+            xfce4-appfinder xfce4-notifyd xfce4-pulseaudio-plugin mousepad ristretto thunar-archive-plugin
+            yaru-theme-icon) ;;
+  *)
+    kind=mate
+    title="MATE"
+    packages=(mate-session-manager marco mate-panel mate-desktop caja mate-terminal mate-settings-daemon
+              mate-control-center mate-themes mate-icon-theme dconf-cli)
+    extras=(mate-menus mate-applets mate-notification-daemon mate-media pluma eom engrampa atril mate-calc
+            mate-system-monitor ubuntu-mate-themes ubuntu-mate-icon-themes yaru-theme-icon) ;;
+esac
+echo "RossDesk: installing the $title desktop."
+echo
+sudo /usr/bin/apt-get update && sudo /usr/bin/apt-get install -y --no-install-recommends "${packages[@]}"
+ok=$?
+for p in "${extras[@]}"; do sudo /usr/bin/apt-get install -y --no-install-recommends "$p" || echo "(skipped $p)"; done
+echo
+if [ "$ok" = 0 ]; then
+  echo "$title is installed. It starts when you close this window."
+else
+  echo "The installation didn't finish (see above). It will be offered again the next time you choose $title."
+fi
+echo
+read -r -p "Press Enter to close this window. "

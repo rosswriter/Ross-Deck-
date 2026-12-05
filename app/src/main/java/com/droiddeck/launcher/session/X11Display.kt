@@ -1,0 +1,143 @@
+package com.droiddeck.launcher.session
+
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.droiddeck.launcher.core.SessionPart
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import java.io.File
+
+/**
+ * RossDesk: the X server the X11 desktops (MATE, Xfce) run on. It is Termux:X11's (GPL-3, built from
+ * tools/x11/lorie.env into app/libs/lorie.aar): the server itself runs in its own process, started with app_process
+ * from RossDesk's APK, and draws into its own window, Termux:X11's activity ("RossDesk X11"). Linux finds it as
+ * display :0, its socket in the Linux /tmp (/tmp/.X11-unix/X0), and the desktop is started there by
+ * /usr/local/bin/rossdesk-x11.
+ */
+object X11Display {
+    private const val TAG = "RossDeskX11"
+    const val DISPLAY = 0
+
+    /** True from the X server's start until the session stops: the X window is the session's window. */
+    @Volatile
+    var active = false
+        private set
+
+    internal fun setActive(on: Boolean) {
+        active = on
+    }
+
+    /** Brings the X window forward (it is a task of its own). */
+    @JvmStatic
+    fun open(context: Context) {
+        if (!active) return
+        runCatching {
+            context.startActivity(
+                Intent(context, com.termux.x11.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            )
+        }.onFailure { Log.w(TAG, "could not open the X window", it) }
+    }
+
+    /**
+     * Termux:X11's settings, the first time only: on a large screen the X screen is half the tablet's resolution
+     * (everything twice the size, and a quarter of the pixels to draw in software); no extra-keys bar under it, since
+     * a keyboard is the usual way here. What you change in its settings later is kept.
+     */
+    fun settleDefaults(context: Context) {
+        val prefs = android.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        if (prefs.getBoolean("rossdeskX11Defaults", false)) return
+        val metrics = context.resources.displayMetrics
+        val big = maxOf(metrics.widthPixels, metrics.heightPixels) >= 2200
+        prefs.edit()
+            .putString("displayResolutionMode", if (big) "scaled" else "native")
+            .putInt("displayScale", if (big) 200 else 100)
+            .putBoolean("showAdditionalKbd", false)
+            .putBoolean("additionalKbdVisible", false)
+            .putBoolean("fullscreen", true)
+            .putBoolean("rossdeskX11Defaults", true)
+            .apply()
+    }
+
+    internal fun log(message: String) = Log.i(TAG, message)
+}
+
+/** The X server for one session: started with the session's other parts, stopped with them. */
+class X11DisplayComponent(private val logFile: File) : SessionPart() {
+    private var process: Process? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun start() {
+        val ctx = app()
+        X11Display.settleDefaults(ctx)
+        val root = LinuxRuntime.rootDir(ctx)
+        val tmp = File(root, "tmp")
+        val sockets = File(tmp, ".X11-unix")
+        sockets.mkdirs()
+        tmp.setWritable(true, false)
+        sockets.setWritable(true, false)
+        // what an earlier X server left behind would stop this one
+        File(sockets, "X${X11Display.DISPLAY}").delete()
+        File(tmp, ".X${X11Display.DISPLAY}-lock").delete()
+
+        val info = ctx.applicationInfo
+        val lib = File(info.nativeLibraryDir, "libXlorie.so")
+        val builder = ProcessBuilder(
+            "/system/bin/app_process", "-Xmx256M", "/", "com.termux.x11.CmdEntryPoint",
+            ":${X11Display.DISPLAY}", "-ac",
+        )
+        val env = builder.environment()
+        env.remove("LD_PRELOAD")
+        env["CLASSPATH"] = info.sourceDir
+        env["TMPDIR"] = tmp.path
+        env["ROSSDESK_X11_PACKAGE"] = ctx.packageName
+        env["ROSSDESK_X11_LIB"] = lib.path
+        env["LD_LIBRARY_PATH"] = info.nativeLibraryDir
+        File(root, "usr/share/X11/xkb").takeIf { it.isDirectory }?.let { env["XKB_CONFIG_ROOT"] = it.path }
+        builder.redirectErrorStream(true)
+        logFile.parentFile?.mkdirs()
+        builder.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
+        runCatching { logFile.appendText("== RossDesk X server: display :${X11Display.DISPLAY}, sockets in ${sockets.path}\n") }
+        val started = builder.start()
+        process = started
+        X11Display.setActive(true)
+        X11Display.log("X server started for display :${X11Display.DISPLAY} (${lib.path}, exists ${lib.isFile})")
+        main.post { X11Display.open(ctx) }
+        // The session's own (Wayland) screen waits for a first picture that never comes from an X desktop: the X
+        // server's socket stands for it.
+        Thread({
+            val socket = File(sockets, "X${X11Display.DISPLAY}")
+            for (i in 0 until 300) {
+                if (socket.exists()) {
+                    X11Display.log("X server ready")
+                    SessionEvents.firstFrame()
+                    return@Thread
+                }
+                if (!started.isAlive) {
+                    X11Display.log("X server ended before it was ready (${started.exitValue()})")
+                    return@Thread
+                }
+                Thread.sleep(100)
+            }
+            X11Display.log("X server not ready after 30 s")
+        }, "x11-ready").start()
+    }
+
+    override fun stop() {
+        X11Display.setActive(false)
+        val ctx = app()
+        runCatching {
+            ctx.sendBroadcast(Intent(com.termux.x11.MainActivity.ACTION_STOP).setPackage(ctx.packageName))
+        }
+        process?.let { p ->
+            p.destroy()
+            Thread({
+                runCatching { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }
+            }, "x11-stop").start()
+        }
+        process = null
+        X11Display.log("X server stopped")
+    }
+}

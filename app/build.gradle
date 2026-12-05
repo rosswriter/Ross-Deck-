@@ -428,6 +428,11 @@ dependencies {
     implementation 'com.google.zxing:core:3.5.3'
     implementation 'androidx.media3:media3-exoplayer:1.3.1'
     implementation 'androidx.media3:media3-session:1.3.1'
+    // RossDesk: the X server for MATE and Xfce - Termux:X11's library (GPL-3), built by .github/workflows/x11-lorie.yml
+    // from the commit in tools/x11/lorie.env; the libraries it needs are named here, as a local .aar brings none
+    implementation files('libs/lorie.aar')
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.preference:preference:1.2.1'
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.16.1'

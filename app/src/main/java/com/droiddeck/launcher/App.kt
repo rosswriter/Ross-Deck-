@@ -6,7 +6,8 @@ import com.droiddeck.launcher.session.CrashHandler
 import com.droiddeck.launcher.session.EnhancedSessionLogShare
 import com.droiddeck.launcher.session.GpuClockPin
 
-class App : Application() {
+// RossDesk: Termux:X11's Application (its X window, settings and connection to the X server) is RossDesk's own
+class App : com.termux.x11.LorieApp() {
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(com.droiddeck.launcher.core.AppLanguage.wrap(base))
         val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName() else packageName

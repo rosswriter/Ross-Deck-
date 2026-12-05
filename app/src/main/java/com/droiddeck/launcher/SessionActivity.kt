@@ -6564,6 +6564,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.removeCallbacks(questSteamVrRequest)
         if (com.droiddeck.launcher.session.QuestExperimental.isSupported()) uiHandler.post(questSteamVrRequest)
         if (runtimeRemovalBlocked) return
+        // RossDesk: an X11 desktop (MATE, Xfce) is in the X server's own window: coming back here goes there
+        if (SessionState.running && com.droiddeck.launcher.session.X11Display.active) uiHandler.post {
+            if (SessionState.running && com.droiddeck.launcher.session.X11Display.active) com.droiddeck.launcher.session.X11Display.open(this)
+        }
         if (!SessionState.suspended) pausedFrame = null
         com.droiddeck.launcher.ui.Motion.refresh(this)
         refreshHomeApp()

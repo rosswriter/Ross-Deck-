@@ -6,13 +6,18 @@ import java.security.SecureRandom
 
 /**
  * RossDesk: the sign-in screen's settings. The name is the Linux user the app's own uid is called in /etc/passwd
- * (DroidDeck calls it root) and whose home, /home/NAME, the desktop runs in; the desktop is KDE Plasma or LXQt. The
+ * (DroidDeck calls it root) and whose home, /home/NAME, the desktop runs in; the desktop is KDE Plasma or LXQt, or MATE or
+ * Xfce on RossDesk's X server. The
  * password, when one is set, only guards the sign-in screen; Linux itself has none (sudo works as before).
  */
 object RossSignIn {
     const val PLASMA = "plasma"
     const val LXQT = "lxqt"
-    private val DESKTOPS = setOf(PLASMA, LXQT)
+    const val MATE = "mate"
+    const val XFCE = "xfce"
+    private val DESKTOPS = setOf(PLASMA, LXQT, MATE, XFCE)
+    /** The desktops on RossDesk's own X server (Termux:X11's) rather than on its Wayland display. */
+    private val X11_DESKTOPS = setOf(MATE, XFCE)
     const val DEFAULT_USER = "jacob"
 
     private fun prefs(context: Context) = context.getSharedPreferences("rossdesk_signin", Context.MODE_PRIVATE)
@@ -32,8 +37,11 @@ object RossSignIn {
     fun linuxHome(context: Context): String = user(context).let { if (it == "root") "/root" else "/home/$it" }
 
     fun desktop(context: Context): String =
-        // Cinnamon and Xfce, tried and dropped, now mean Plasma
+        // Cinnamon, tried and dropped, now means Plasma
         prefs(context).getString("desktop", PLASMA)?.takeIf { it in DESKTOPS } ?: PLASMA
+
+    @JvmStatic
+    fun x11(context: Context): Boolean = desktop(context) in X11_DESKTOPS
 
     fun showAtStart(context: Context): Boolean = prefs(context).getBoolean("showAtStart", true)
 

@@ -1,0 +1,98 @@
+#!/bin/bash
+# RossDesk: the X11 desktops, MATE and Xfce, on RossDesk's own X server - Termux:X11's, which the app starts with
+# the session and shows in a window of its own ("RossDesk X11"); it is display :0, its socket /tmp/.X11-unix/X0.
+# Run by droiddeck-desktop, as the signed-in user, in place of startplasma-wayland; DD_DESKTOP_KIND says which
+# desktop. Ends when the desktop does (Log Out and Quit to Android log out of it). A desktop not yet installed is
+# installed first, with apt, in a terminal on the X server, and then started.
+set -u
+kind=${DD_DESKTOP_KIND:-mate}
+case $kind in mate|xfce) ;; *) kind=mate ;; esac
+socket=/tmp/.X11-unix/X0
+for _ in $(seq 1 300); do [ -S "$socket" ] && break; sleep 0.1; done
+if [ ! -S "$socket" ]; then
+  echo "== rossdesk-x11: the X server isn't there (no $socket)"
+  exit 1
+fi
+export DISPLAY=:0 XDG_SESSION_TYPE=x11
+# Every toolkit draws on the X server. Unsetting WAYLAND_DISPLAY isn't enough: Wayland-capable toolkits then look for
+# "wayland-0", the app's own display, and draw there out of sight. So the Wayland name leads nowhere.
+export WAYLAND_DISPLAY=rossdesk-x11-session-no-wayland
+export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 CLUTTER_BACKEND=x11 MOZ_ENABLE_WAYLAND=0
+export ELECTRON_OZONE_PLATFORM_HINT=x11
+unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND
+# Without proot, the desktop's parts run like its other programs
+export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar"
+echo "== rossdesk-x11: $kind on display $DISPLAY as $(id -un)"
+
+installed() {
+  case $kind in
+    mate) command -v mate-session >/dev/null 2>&1 && command -v marco >/dev/null 2>&1 && command -v mate-panel >/dev/null 2>&1 ;;
+    xfce) command -v xfce4-session >/dev/null 2>&1 && command -v xfwm4 >/dev/null 2>&1 && command -v xfce4-panel >/dev/null 2>&1 ;;
+  esac
+}
+
+if ! installed; then
+  # Nothing on the X server yet: a terminal (whichever the system has) runs the installer
+  echo "== rossdesk-x11: $kind isn't installed; installing it"
+  for term in xterm mate-terminal xfce4-terminal qterminal konsole; do
+    command -v "$term" >/dev/null 2>&1 || continue
+    "$term" -e /usr/local/bin/rossdesk-install-x11 "$kind"
+    break
+  done
+  if ! installed; then
+    echo "== rossdesk-x11: $kind still isn't installed"
+    exit 1
+  fi
+fi
+
+# Background services other desktops start for themselves (KDE Connect, file indexing, Evolution's alarms,
+# Bluetooth, screen lockers that would lock with no password check here): not on the X11 desktops. Each gets a copy
+# in the user's autostart with NotShowIn for them, so KDE still starts them; a copy the user made is left alone.
+mkdir -p "$HOME/.config/autostart"
+for entry in "${ROSSDESK_AUTOSTART:-/etc/xdg/autostart}"/*.desktop; do
+  [ -f "$entry" ] || continue
+  name=${entry##*/}
+  case $name in
+    *kdeconnect*|baloo*|*[Ee]volution*|blueman*|localsearch*|tracker*|xfce4-screensaver*|xscreensaver*|light-locker*|\
+    mate-screensaver*|*geoclue*|org.kde.discover*|*print-applet*|*orca*|*xdg-user-dirs-kde*|mate-power-manager*) ;;
+    *) continue ;;
+  esac
+  own=$HOME/.config/autostart/$name
+  if [ ! -e "$own" ] || grep -q '^X-RossDesk-Trimmed=1' "$own"; then
+    sed '/^NotShowIn=/d; /^X-RossDesk-Trimmed=/d; 0,/^\[Desktop Entry\]/s//[Desktop Entry]\nNotShowIn=MATE;XFCE;\nX-RossDesk-Trimmed=1/' \
+      "$entry" > "$own"
+  fi
+done
+
+mark=$HOME/.local/share/rossdesk/$kind-set
+case $kind in
+  mate)
+    export XDG_CURRENT_DESKTOP=MATE XDG_SESSION_DESKTOP=mate DESKTOP_SESSION=mate
+    # MATE's settings, the first time only: no compositing (drawing is in software here, so effects only slow it)
+    # and no screen lock (there is no password check here). What you change later is kept.
+    if [ ! -e "$mark" ]; then
+      gsettings set org.mate.Marco.general compositing-manager false 2>/dev/null
+      gsettings set org.mate.screensaver lock-enabled false 2>/dev/null
+      gsettings set org.mate.screensaver idle-activation-enabled false 2>/dev/null
+      mkdir -p "${mark%/*}" && : > "$mark"
+    fi
+    mate-session
+    rc=$? ;;
+  xfce)
+    export XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_DESKTOP=xubuntu DESKTOP_SESSION=xubuntu
+    # Xubuntu's own defaults (panel with Whisker Menu, Greybird look) come from xubuntu-default-settings
+    [ -d /etc/xdg/xdg-xubuntu ] && export XDG_CONFIG_DIRS=/etc/xdg/xdg-xubuntu:${XDG_CONFIG_DIRS:-/etc/xdg}
+    if [ ! -e "$mark" ]; then
+      xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false 2>/dev/null
+      mkdir -p "${mark%/*}" && : > "$mark"
+    fi
+    # Xfce runs desktop icons only once trusted (a checksum in their file metadata): RossDesk's Log Out and Quit
+    desktop_dir=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
+    for icon in "$desktop_dir/Leave.desktop" "$desktop_dir/Quit.desktop"; do
+      [ -f "$icon" ] && gio set -t string "$icon" metadata::xfce-exe-checksum "$(sha256sum "$icon" | cut -d' ' -f1)" 2>/dev/null
+    done
+    xfce4-session
+    rc=$? ;;
+esac
+echo "== rossdesk-x11: $kind ended ($rc)"
+exit $rc

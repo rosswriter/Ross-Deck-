@@ -85,7 +85,8 @@ class DesktopChoiceTest(unittest.TestCase):
 
     def test_the_app_stages_the_new_files(self):
         source = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionFiles.kt").read_text()
-        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-clipboard-out", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-leave"]:
+        for name in ["rossdesk-account", "rossdesk-android-places", "rossdesk-clipboard-out", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-leave",
+                     "rossdesk-x11", "rossdesk-install-x11"]:
             self.assertIn(f'"usr/local/bin/{name}" to "usr/local/bin/{name}"', source)
             self.assertTrue((DESKTOP / name).is_file())
         for name in ["autostart", "rc.xml", "panel.conf", "lxqt.conf"]:
@@ -94,17 +95,38 @@ class DesktopChoiceTest(unittest.TestCase):
 
     def test_the_session_status_is_the_desktop_s(self):
         tail = SCRIPT[SCRIPT.index("as_user="):SCRIPT.index("exit $rc")]
-        for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3"), ("xfce", False, "plasma:3")]:
+        for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3"),
+                                    ("xfce", False, "x11:7"), ("mate", False, "x11:7"), ("cinnamon", False, "plasma:3")]:
             with tempfile.TemporaryDirectory() as tmp:
-                stubs = ('dbus-run-session() { case $2 in startplasma-wayland) echo plasma; return 3 ;; *) echo lxqt; return 5 ;; esac; }\n'
+                stubs = ('dbus-run-session() { case $2 in startplasma-wayland) echo plasma; return 3 ;; */rossdesk-x11) echo x11; return 7 ;; *) echo lxqt; return 5 ;; esac; }\n'
                          'command() { case $2 in labwc|lxqt-panel|xfce4-session|Xwayland) %s ;; *) builtin command "$@" ;; esac; }\n' % ("return 0" if labwc else "return 1"))
                 tail = tail.replace("/usr/local/bin/droiddeck-pipewire", ":")
                 out = subprocess.run(["bash", "-c", stubs + "HOME=" + tmp + "\ndesktop_kind=" + kind + "\n" + tail + 'echo "rc=$rc"'],
                                      capture_output=True, text=True).stdout.splitlines()
-                ran = [line for line in out if line in ("plasma", "lxqt")]
+                ran = [line for line in out if line in ("plasma", "lxqt", "x11")]
                 self.assertEqual(ran + [out[-1]], [expect.split(":")[0], "rc=" + expect.split(":")[1]], out)
                 self.assertEqual((Path(tmp) / f".config/autostart/rossdesk-install-{kind}.desktop").exists(),
                                  kind == "lxqt" and not labwc)
+
+    def test_x11_desktops(self):
+        x11 = (DESKTOP / "rossdesk-x11").read_text()
+        self.assertIn("socket=/tmp/.X11-unix/X0", x11)
+        self.assertIn("export DISPLAY=:0", x11)
+        self.assertIn("/usr/local/bin/rossdesk-install-x11", x11)
+        self.assertIn("mate-session", x11)
+        self.assertIn("xfce4-session", x11)
+        leave = (DESKTOP / "rossdesk-leave").read_text()
+        self.assertIn("MATE) exec mate-session-save --force-logout", leave)
+        self.assertIn("XFCE) exec xfce4-session-logout --logout", leave)
+        kotlin = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/RossSignIn.kt").read_text()
+        self.assertIn('const val MATE = "mate"', kotlin)
+        self.assertIn('const val XFCE = "xfce"', kotlin)
+        service = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt").read_text()
+        self.assertIn("RossSignIn.x11(this)", service)
+        self.assertIn("X11DisplayComponent(", service)
+        # the X server is Termux:X11's, built from a pinned commit
+        env = (ROOT / "tools/x11/lorie.env").read_text()
+        self.assertRegex(env, r"LORIE_COMMIT=[0-9a-f]{40}")
 
     def test_lxqt_shares_android_s_clipboard(self):
         autostart = (DESKTOP / "lxqt/autostart").read_text()
@@ -135,7 +157,8 @@ class DesktopChoiceTest(unittest.TestCase):
         subprocess.run(["bash", "-n", str(DESKTOP / "rossdesk-su")], check=True)
 
     def test_scripts_parse(self):
-        for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-clipboard-out"]:
+        for name in ["droiddeck-desktop", "rossdesk-account", "rossdesk-lxqt", "rossdesk-install-lxqt", "rossdesk-clipboard-out",
+                     "rossdesk-x11", "rossdesk-install-x11"]:
             subprocess.run(["bash", "-n", str(DESKTOP / name)], check=True)
         subprocess.run(["sh", "-n", str(DESKTOP / "rossdesk-leave")], check=True)
 
