@@ -86,6 +86,9 @@ public final class RossDeskHooks {
     /** Opens RossDesk's menu over the X window (touch mode, keyboard, settings, Log Out, Quit to Android). */
     public static volatile java.util.function.Consumer<android.app.Activity> menu;
 
+    /** In Simulated touchscreen, a one-finger long press is a right-click (a touch-and-move still drags). */
+    public static volatile boolean longPressRightClick = true;
+
     private RossDeskHooks() {}
 }
 """)
@@ -99,6 +102,18 @@ edit("lorie/src/main/res/values/arrays.xml",
 edit("lorie/src/main/res/xml/preferences.xml",
      '<ListPreference app:key="backButtonAction" app:defaultValue="toggle soft keyboard"',
      '<ListPreference app:key="backButtonAction" app:defaultValue="RossDesk menu"')
+
+# ---- a long press right-clicks (opens the menu) in Simulated touchscreen, as on a phone
+edit(java / "input/TouchInputHandler.java",
+     "                moveCursorToScreenPoint(x, y);\n            }\n\n            if (mInputStrategy.onPressAndHold(button, false))\n",
+     "                moveCursorToScreenPoint(x, y);\n            }\n\n"
+     "            // RossDesk: in Simulated touchscreen a one-finger long press right-clicks; dragging is touch-and-move\n"
+     "            if (pointerCount == 1 && com.termux.x11.RossDeskHooks.longPressRightClick\n"
+     "                    && mInputStrategy instanceof InputStrategyInterface.SimulatedTouchInputStrategy) {\n"
+     "                mInputStrategy.onTap(InputStub.BUTTON_RIGHT);\n"
+     "                return;\n"
+     "            }\n\n"
+     "            if (mInputStrategy.onPressAndHold(button, false))\n")
 
 # ---- ARM64 only
 edit("lorie/build.gradle", "        consumerProguardFiles 'proguard-rules.pro'\n",
