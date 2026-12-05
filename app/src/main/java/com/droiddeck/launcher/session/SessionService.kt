@@ -92,13 +92,15 @@ class SessionService : Service() {
         updateSuspendPolicy()
     }
     private val hasVisibleSurface get() = browserHandoff.active(SystemClock.elapsedRealtime()) || !SessionVisibilityPolicy.isHidden(
-        activityStarted = activityVisible || signInHold,
+        // RossDesk: an X11 desktop's window (Termux:X11's) shows the session as much as the session's own does
+        activityStarted = activityVisible || signInHold || x11WindowVisible,
         defaultDisplayOn = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: screenOn,
         activityOnDefaultDisplay = activityDisplayId == Display.DEFAULT_DISPLAY,
         activityDisplayOn = activityDisplayOn(),
         xrActivityVisible = xrActivityVisible,
     )
     private var screenOn = true
+    private var x11WindowVisible = false
     private var sessionDisplayId = Display.DEFAULT_DISPLAY
     private var manualPauseRequested = false
     private var manualHold = false
@@ -270,6 +272,12 @@ class SessionService : Service() {
                 activityVisible = false
                 browserHandoff.sessionHidden()
                 activityDisplayId = intent.getIntExtra(EXTRA_ACTIVITY_DISPLAY_ID, activityDisplayId)
+                suspendAttemptFailed = false
+                updateSuspendPolicy()
+                return START_NOT_STICKY
+            }
+            ACTION_X11_WINDOW_VISIBLE, ACTION_X11_WINDOW_HIDDEN -> {
+                x11WindowVisible = intent.action == ACTION_X11_WINDOW_VISIBLE
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
                 return START_NOT_STICKY
@@ -2721,6 +2729,8 @@ class SessionService : Service() {
         private const val ACTION_SUSPEND_POLICY_CHANGED = "com.droiddeck.launcher.SUSPEND_POLICY_CHANGED"
         private const val ACTION_ACTIVITY_VISIBLE = "com.droiddeck.launcher.ACTIVITY_VISIBLE"
         private const val ACTION_ACTIVITY_HIDDEN = "com.droiddeck.launcher.ACTIVITY_HIDDEN"
+        private const val ACTION_X11_WINDOW_VISIBLE = "com.droiddeck.launcher.X11_WINDOW_VISIBLE"
+        private const val ACTION_X11_WINDOW_HIDDEN = "com.droiddeck.launcher.X11_WINDOW_HIDDEN"
         private const val ACTION_ACTIVITY_DISPLAY = "com.droiddeck.launcher.ACTIVITY_DISPLAY"
         private const val ACTION_ACTIVITY_DISPLAY_CHANGED = "com.droiddeck.launcher.ACTIVITY_DISPLAY_CHANGED"
         private const val EXTRA_DISPLAY_ID = "displayId"
@@ -2797,6 +2807,14 @@ class SessionService : Service() {
 
         fun beginPip(context: Context) {
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_PIP_BEGIN))
+        }
+
+        /** RossDesk: the X window of an X11 desktop came into view or went (the session is paused only when neither it
+         *  nor the session's own window shows). */
+        fun setX11WindowVisible(context: Context, visible: Boolean) {
+            if (!SessionState.running) return
+            context.startService(Intent(context, SessionService::class.java)
+                .setAction(if (visible) ACTION_X11_WINDOW_VISIBLE else ACTION_X11_WINDOW_HIDDEN))
         }
 
         fun setActivityVisible(context: Context, visible: Boolean, displayId: Int = contextDisplayId(context)) {

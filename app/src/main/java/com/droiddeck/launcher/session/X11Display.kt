@@ -62,6 +62,28 @@ object X11Display {
     }
 
     internal fun log(message: String) = Log.i(TAG, message)
+
+    /**
+     * The session pauses Linux (stops its programs) when its window goes out of view. For an X11 desktop that window
+     * is the X window, so its coming and going is told to the session; without this, Linux was paused the moment the
+     * X window opened over the session's own, and the X screen stayed black.
+     */
+    fun watch(app: android.app.Application) {
+        app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: android.app.Activity) {
+                if (activity is com.termux.x11.MainActivity) SessionService.setX11WindowVisible(activity, true)
+            }
+            override fun onActivityStopped(activity: android.app.Activity) {
+                if (activity is com.termux.x11.MainActivity && !activity.isChangingConfigurations)
+                    SessionService.setX11WindowVisible(activity, false)
+            }
+            override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) {}
+            override fun onActivityResumed(activity: android.app.Activity) {}
+            override fun onActivityPaused(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, state: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
+    }
 }
 
 /** The X server for one session: started with the session's other parts, stopped with them. */
