@@ -63,6 +63,23 @@ object X11Display {
 
     internal fun log(message: String) = Log.i(TAG, message)
 
+    /** Wakes Linux if it is paused (the X11 desktop must run whenever its window is there). */
+    fun wake(context: Context) {
+        if (!active || !SessionState.running) return
+        if (SessionState.suspended) log("waking Linux for the X window")
+        SessionService.resume(context)
+    }
+
+    /**
+     * Refresh the desktop (RossDesk's menu): wakes Linux and opens the X window afresh, which hands the X server a new
+     * surface to draw on. Open programs are kept.
+     */
+    fun refresh(activity: android.app.Activity) {
+        log("refresh requested (Linux ${if (SessionState.suspended) "paused" else "running"})")
+        wake(activity)
+        activity.recreate()
+    }
+
     /**
      * The session pauses Linux (stops its programs) when its window goes out of view. For an X11 desktop that window
      * is the X window, so its coming and going is told to the session; without this, Linux was paused the moment the
@@ -72,11 +89,19 @@ object X11Display {
         X11Menu.install()
         app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
-                if (activity is com.termux.x11.MainActivity) SessionService.setX11WindowVisible(activity, true)
+                if (activity !is com.termux.x11.MainActivity) return
+                log("X window shown (Linux ${if (SessionState.suspended) "paused" else "running"})")
+                SessionService.setX11WindowVisible(activity, true)
+                // Coming back to the desktop wakes Linux, whatever paused it while the window was away (the screen
+                // going off, a pause still finishing), and checks again shortly after
+                wake(activity)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (SessionState.suspended) wake(activity) }, 1500)
             }
             override fun onActivityStopped(activity: android.app.Activity) {
-                if (activity is com.termux.x11.MainActivity && !activity.isChangingConfigurations)
+                if (activity is com.termux.x11.MainActivity && !activity.isChangingConfigurations) {
+                    log("X window hidden")
                     SessionService.setX11WindowVisible(activity, false)
+                }
             }
             override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) {}
             override fun onActivityResumed(activity: android.app.Activity) {}

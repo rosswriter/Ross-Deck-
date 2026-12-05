@@ -110,6 +110,9 @@ object X11Menu {
         row("X window settings", "Display size, mouse, keyboard, clipboard") {
             activity.startActivity(Intent(activity, com.termux.x11.LoriePreferences::class.java).setAction(Intent.ACTION_MAIN))
         }
+        row("Refresh the desktop", "If it stops answering after you come back to it; open programs are kept") {
+            X11Display.refresh(activity)
+        }
         heading("Leave")
         row("Log Out", "Back to RossDesk's sign-in") { leave(activity, "signin") }
         row("Quit to Android", "Back to Android's home screen") { leave(activity, "android") }
