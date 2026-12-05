@@ -63,6 +63,8 @@ edit(java / "LoriePreferences.java", "i.setPackage(BuildConfig.APPLICATION_ID);"
 edit(java / "LorieApp.java", "if (!BuildConfig.APPLICATION_ID.equals(getPackageName())) {",
      "if (false) { // RossDesk: its own preferences, whatever the app is called")
 
+edit(java / "LorieApp.java", '.setContentTitle("Termux:X11")', '.setContentTitle("RossDesk X11")')
+
 # ---- the manifest
 m = "lorie/src/main/AndroidManifest.xml"
 edit(m, '        android:name=".LorieApp"\n        android:allowBackup="false"\n', "")
