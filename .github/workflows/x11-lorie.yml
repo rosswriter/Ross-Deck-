@@ -1,0 +1,67 @@
+# RossDesk's X server for the X11 desktops (MATE, Xfce): Termux:X11's library "lorie" (GPL-3), from the commit in
+# tools/x11/lorie.env, adapted by tools/x11/patch_lorie.py and built on its own (it needs a newer Android Gradle
+# plugin than RossDesk's). The .aar is published as the release "x11-lorie-<commit>" of this repository, with the
+# patched source beside it; RossDesk keeps a copy in app/libs/lorie.aar.
+
+name: RossDesk X server library
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/x11-lorie.yml
+      - tools/x11/**
+
+permissions:
+  contents: write
+
+jobs:
+  aar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Termux:X11 at the pinned commit
+        run: |
+          . tools/x11/lorie.env
+          git init -q termux-x11
+          cd termux-x11
+          git remote add origin "$LORIE_REPO"
+          git fetch -q --depth 1 origin "$LORIE_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --jobs 8 --depth 1
+
+      - name: Adapt it for RossDesk
+        working-directory: termux-x11
+        run: python3 ../tools/x11/patch_lorie.py
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bison flex meson ninja-build
+
+      - name: Build the library
+        working-directory: termux-x11
+        run: ./gradlew --no-daemon :lorie:assembleRelease
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . tools/x11/lorie.env
+          short=${LORIE_COMMIT:0:7}
+          tag=x11-lorie-$short
+          mkdir out
+          cp termux-x11/lorie/build/outputs/aar/lorie-release.aar out/lorie.aar
+          unzip -l out/lorie.aar
+          ( cd termux-x11 && git diff > ../out/rossdesk-lorie.patch )
+          tar --exclude=.git --exclude=build -czf out/termux-x11-$short-rossdesk-source.tar.gz termux-x11
+          ( cd out && sha256sum lorie.aar rossdesk-lorie.patch termux-x11-*.tar.gz > SHA256SUMS && cat SHA256SUMS )
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" out/* --target "$GITHUB_SHA" --latest=false \
+            --title "RossDesk X server library (Termux:X11 $short)" \
+            --notes "Termux:X11's lorie library (GPL-3) at termux/termux-x11@$LORIE_COMMIT, adapted for RossDesk by tools/x11/patch_lorie.py (rossdesk-lorie.patch). Source: termux-x11-$short-rossdesk-source.tar.gz."
