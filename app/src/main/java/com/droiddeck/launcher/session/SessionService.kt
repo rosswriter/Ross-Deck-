@@ -92,8 +92,10 @@ class SessionService : Service() {
         updateSuspendPolicy()
     }
     private val hasVisibleSurface get() = browserHandoff.active(SystemClock.elapsedRealtime()) || !SessionVisibilityPolicy.isHidden(
-        // RossDesk: an X11 desktop's window (Termux:X11's) shows the session as much as the session's own does
-        activityStarted = activityVisible || signInHold || x11WindowVisible,
+        // RossDesk: an X11 desktop (MATE, Xfce) keeps running while the screen is on, as a desktop computer does -
+        // whichever window is in front, its own (Termux:X11's), its settings, or another app's. Pausing it each time
+        // its window went (its settings opened over it, Android's home) froze it now and then.
+        activityStarted = activityVisible || signInHold || x11WindowVisible || X11Display.active,
         defaultDisplayOn = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: screenOn,
         activityOnDefaultDisplay = activityDisplayId == Display.DEFAULT_DISPLAY,
         activityDisplayOn = activityDisplayOn(),
