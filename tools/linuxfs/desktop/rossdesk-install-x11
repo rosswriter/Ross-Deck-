@@ -31,4 +31,4 @@ else
   echo "The installation didn't finish (see above). It will be offered again the next time you choose $title."
 fi
 echo
-read -r -p "Press Enter to close this window. "
+[ -t 0 ] && read -r -p "Press Enter to close this window. "

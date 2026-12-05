@@ -10,7 +10,8 @@ case $kind in mate|xfce) ;; *) kind=mate ;; esac
 socket=/tmp/.X11-unix/X0
 for _ in $(seq 1 300); do [ -S "$socket" ] && break; sleep 0.1; done
 if [ ! -S "$socket" ]; then
-  echo "== rossdesk-x11: the X server isn't there (no $socket)"
+  echo "== rossdesk-x11: the X server isn't there (no $socket); /tmp/.X11-unix has:"
+  ls -la /tmp/.X11-unix 2>&1 | sed 's/^/    /'
   exit 1
 fi
 export DISPLAY=:0 XDG_SESSION_TYPE=x11
@@ -23,6 +24,41 @@ unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOS
 # Without proot, the desktop's parts run like its other programs
 export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar"
 echo "== rossdesk-x11: $kind on display $DISPLAY as $(id -un)"
+# Can a program reach the X server? (Said in the log: the screen itself stays black when nothing can.)
+if python3 -I -c '
+import ctypes, sys
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+d = x.XOpenDisplay(None)
+if not d:
+    sys.exit(1)
+x.XDefaultScreen.argtypes = [ctypes.c_void_p]
+x.XDisplayWidth.argtypes = x.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+s = x.XDefaultScreen(d)
+print("== rossdesk-x11: connected; the X screen is %dx%d" % (x.XDisplayWidth(d, s), x.XDisplayHeight(d, s)))
+' 2>&1; then :; else
+  echo "== rossdesk-x11: no program can connect to the X server at $DISPLAY"
+fi
+
+# A message on the X screen, in a terminal window (xterm, which draws on any X server)
+say() {
+  echo "== rossdesk-x11: $*"
+  command -v xterm >/dev/null 2>&1 &&
+    xterm -geometry 90x12 -fs 12 -fa Monospace -T RossDesk -e sh -c 'printf "%s\n\n" "$1"; printf "Press Enter to close. "; read x' sh "$*"
+}
+
+# xterm: the terminal the installer runs in, there before any desktop is (KDE's and LXQt's terminals may lack what
+# they need to draw on X). Small, installed once.
+need_xterm() {
+  command -v xterm >/dev/null 2>&1 && return 0
+  echo "== rossdesk-x11: installing xterm for the installer"
+  sudo /usr/bin/apt-get install -y --no-install-recommends xterm 2>&1 | sed -u 's/^/[apt] /' ||
+    true
+  command -v xterm >/dev/null 2>&1 && return 0
+  sudo /usr/bin/apt-get update 2>&1 | sed -u 's/^/[apt] /'
+  sudo /usr/bin/apt-get install -y --no-install-recommends xterm 2>&1 | sed -u 's/^/[apt] /'
+  command -v xterm >/dev/null 2>&1
+}
 
 installed() {
   case $kind in
@@ -34,13 +70,16 @@ installed() {
 if ! installed; then
   # Nothing on the X server yet: a terminal (whichever the system has) runs the installer
   echo "== rossdesk-x11: $kind isn't installed; installing it"
-  for term in xterm mate-terminal xfce4-terminal qterminal konsole; do
-    command -v "$term" >/dev/null 2>&1 || continue
-    "$term" -e /usr/local/bin/rossdesk-install-x11 "$kind"
-    break
-  done
+  if need_xterm; then
+    xterm -geometry 110x34 -fs 12 -fa Monospace -T "Installing $kind" -e /usr/local/bin/rossdesk-install-x11 "$kind"
+    echo "== rossdesk-x11: the installer closed ($?)"
+  else
+    # no xterm (no network?): the installer runs here, into the session log
+    echo "== rossdesk-x11: no xterm; installing without a window"
+    /usr/local/bin/rossdesk-install-x11 "$kind" </dev/null 2>&1 | sed -u 's/^/[install] /'
+  fi
   if ! installed; then
-    echo "== rossdesk-x11: $kind still isn't installed"
+    say "RossDesk couldn't install $kind (is the tablet online?). Log Out and try again, or choose another desktop."
     exit 1
   fi
 fi
@@ -77,7 +116,8 @@ case $kind in
       mkdir -p "${mark%/*}" && : > "$mark"
     fi
     mate-session
-    rc=$? ;;
+    rc=$?
+    [ "$rc" = 0 ] || say "MATE stopped ($rc). The session log has the details." ;;
   xfce)
     export XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_DESKTOP=xubuntu DESKTOP_SESSION=xubuntu
     # Xubuntu's own defaults (panel with Whisker Menu, Greybird look) come from xubuntu-default-settings
@@ -92,7 +132,8 @@ case $kind in
       [ -f "$icon" ] && gio set -t string "$icon" metadata::xfce-exe-checksum "$(sha256sum "$icon" | cut -d' ' -f1)" 2>/dev/null
     done
     xfce4-session
-    rc=$? ;;
+    rc=$?
+    [ "$rc" = 0 ] || say "Xfce stopped ($rc). The session log has the details." ;;
 esac
 echo "== rossdesk-x11: $kind ended ($rc)"
 exit $rc
