@@ -78,6 +78,28 @@ edit(m, 'android:label="Termux:X11 KeyInterceptor"', 'android:label="RossDesk X1
 edit("lorie/src/main/res/values/strings.xml", '<!ENTITY TERMUX_X11_APP_NAME "Termux:X11">',
      '<!ENTITY TERMUX_X11_APP_NAME "RossDesk X11">')
 
+# ---- the edge swipe (Android's Back gesture) opens RossDesk's menu, as the swipe does in RossDesk's own window
+(java / "RossDeskHooks.java").write_text("""package com.termux.x11;
+
+/** RossDesk: what RossDesk adds to the X window, set by RossDesk when it starts. */
+public final class RossDeskHooks {
+    /** Opens RossDesk's menu over the X window (touch mode, keyboard, settings, Log Out, Quit to Android). */
+    public static volatile java.util.function.Consumer<android.app.Activity> menu;
+
+    private RossDeskHooks() {}
+}
+""")
+edit(java / "input/TouchInputHandler.java",
+     '            case "toggle soft keyboard": return (key, down) -> { if (down) mActivity.toggleKeyboardVisibility(); };\n',
+     '            case "RossDesk menu": return (key, down) -> { if (down && com.termux.x11.RossDeskHooks.menu != null) com.termux.x11.RossDeskHooks.menu.accept(mActivity); };\n'
+     '            case "toggle soft keyboard": return (key, down) -> { if (down) mActivity.toggleKeyboardVisibility(); };\n')
+edit("lorie/src/main/res/values/arrays.xml",
+     '    <string-array name="userActionsValues">\n        <item>no action</item>\n',
+     '    <string-array name="userActionsValues">\n        <item>no action</item>\n        <item>RossDesk menu</item>\n')
+edit("lorie/src/main/res/xml/preferences.xml",
+     '<ListPreference app:key="backButtonAction" app:defaultValue="toggle soft keyboard"',
+     '<ListPreference app:key="backButtonAction" app:defaultValue="RossDesk menu"')
+
 # ---- ARM64 only
 edit("lorie/build.gradle", "        consumerProguardFiles 'proguard-rules.pro'\n",
      "        consumerProguardFiles 'proguard-rules.pro'\n        ndk { abiFilters 'arm64-v8a' }\n")
