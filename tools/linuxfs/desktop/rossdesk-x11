@@ -103,6 +103,22 @@ for entry in "${ROSSDESK_AUTOSTART:-/etc/xdg/autostart}"/*.desktop; do
   fi
 done
 
+# Log Out and Quit to Android from RossDesk's menu (the edge swipe in the X window): the app leaves the request beside
+# the Android clipboard file, and this logs out of the desktop as its own menu would
+leave_watch() {
+  [ -n "${DD_ANDROID_CLIPBOARD:-}" ] || return 0
+  local request
+  request=$(dirname "$DD_ANDROID_CLIPBOARD")/rossdesk-leave-request
+  rm -f "$request"
+  while sleep 1; do
+    [ -s "$request" ] || continue
+    where=$(head -n1 "$request")
+    rm -f "$request"
+    echo "== rossdesk-x11: $where, from RossDesk's menu"
+    /usr/local/bin/rossdesk-leave "$where"
+  done
+}
+
 mark=$HOME/.local/share/rossdesk/$kind-set
 case $kind in
   mate)
@@ -115,8 +131,10 @@ case $kind in
       gsettings set org.mate.screensaver idle-activation-enabled false 2>/dev/null
       mkdir -p "${mark%/*}" && : > "$mark"
     fi
+    leave_watch & watcher=$!
     mate-session
     rc=$?
+    kill "$watcher" 2>/dev/null
     [ "$rc" = 0 ] || say "MATE stopped ($rc). The session log has the details." ;;
   xfce)
     export XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_DESKTOP=xubuntu DESKTOP_SESSION=xubuntu
@@ -131,8 +149,10 @@ case $kind in
     for icon in "$desktop_dir/Leave.desktop" "$desktop_dir/Quit.desktop"; do
       [ -f "$icon" ] && gio set -t string "$icon" metadata::xfce-exe-checksum "$(sha256sum "$icon" | cut -d' ' -f1)" 2>/dev/null
     done
+    leave_watch & watcher=$!
     xfce4-session
     rc=$?
+    kill "$watcher" 2>/dev/null
     [ "$rc" = 0 ] || say "Xfce stopped ($rc). The session log has the details." ;;
 esac
 echo "== rossdesk-x11: $kind ended ($rc)"

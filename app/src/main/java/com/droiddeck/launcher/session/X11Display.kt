@@ -69,6 +69,7 @@ object X11Display {
      * X window opened over the session's own, and the X screen stayed black.
      */
     fun watch(app: android.app.Application) {
+        X11Menu.install()
         app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
                 if (activity is com.termux.x11.MainActivity) SessionService.setX11WindowVisible(activity, true)
