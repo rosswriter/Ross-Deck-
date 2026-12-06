@@ -84,7 +84,7 @@ jobs:
           . /etc/os-release
           case $ID in debian) system="debian${VERSION_ID}" ;; ubuntu) system="ubuntu${VERSION_ID}" ;; esac
           arch=$(dpkg --print-architecture)
-          f=$(ls built/*/easystroke_*-1${system}_${arch}.deb)
+          f=$(ls built/*/easystroke_*-2${system}_${arch}.deb)
           echo "testing $f"
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "./$f" xvfb xauth dbus > apt.log
@@ -119,4 +119,4 @@ jobs:
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
             --title "Easystroke 0.6.0 for Debian 13 and Ubuntu 26.04 (X11)" \
-            --notes "Easystroke 0.6.0 (github.com/thjaeger/easystroke, ISC licence), changed to build on current systems (tools/easystroke). X11 desktops only. Install with: sudo apt install ./easystroke_0.6.0-1debian13_amd64.deb (or the package for your system)."
+            --notes "Easystroke 0.6.0 (github.com/thjaeger/easystroke, ISC licence), changed to build on current systems (tools/easystroke). X11 desktops only. Install with: sudo apt install ./easystroke_0.6.0-2debian13_amd64.deb (or the package for your system)."

@@ -14,7 +14,7 @@ case $ID in
   ubuntu) system="ubuntu${VERSION_ID}" ;;
   *) system=$ID ;;
 esac
-version="${upstream}-1${system}"
+version="${upstream}-2${system}"
 arch=$(dpkg --print-architecture)
 out=$here/output
 work=$(mktemp -d)
