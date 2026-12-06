@@ -96,7 +96,8 @@ class DesktopChoiceTest(unittest.TestCase):
     def test_the_session_status_is_the_desktop_s(self):
         tail = SCRIPT[SCRIPT.index("as_user="):SCRIPT.index("exit $rc")]
         for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3"),
-                                    ("xfce", False, "x11:7"), ("mate", False, "x11:7"), ("cinnamon", False, "plasma:3")]:
+                                    ("xfce", False, "x11:7"), ("mate", False, "x11:7"), ("cinnamon-x11", False, "x11:7"),
+                                    ("cinnamon", False, "plasma:3")]:
             with tempfile.TemporaryDirectory() as tmp:
                 stubs = ('dbus-run-session() { case $2 in startplasma-wayland) echo plasma; return 3 ;; */rossdesk-x11) echo x11; return 7 ;; *) echo lxqt; return 5 ;; esac; }\n'
                          'command() { case $2 in labwc|lxqt-panel|xfce4-session|Xwayland) %s ;; *) builtin command "$@" ;; esac; }\n' % ("return 0" if labwc else "return 1"))
@@ -115,12 +116,19 @@ class DesktopChoiceTest(unittest.TestCase):
         self.assertIn("/usr/local/bin/rossdesk-install-x11", x11)
         self.assertIn("mate-session", x11)
         self.assertIn("xfce4-session", x11)
+        self.assertIn("cinnamon-session --session cinnamon2d", x11)
+        self.assertIn("set_keyboard", x11)
+        self.assertIn("DD_X11_DPI", x11)
+        self.assertIn("X-Cinnamon) exec cinnamon-session-quit --logout", (DESKTOP / "rossdesk-leave").read_text())
+        self.assertIn("cinnamon-x11)", (DESKTOP / "rossdesk-install-x11").read_text())
         leave = (DESKTOP / "rossdesk-leave").read_text()
         self.assertIn("MATE) exec mate-session-save --force-logout", leave)
         self.assertIn("XFCE) exec xfce4-session-logout --logout", leave)
         kotlin = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/RossSignIn.kt").read_text()
         self.assertIn('const val MATE = "mate"', kotlin)
         self.assertIn('const val XFCE = "xfce"', kotlin)
+        self.assertIn('const val CINNAMON = "cinnamon-x11"', kotlin)
+        self.assertIn('"DD_X11_DPI="', (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt").read_text())
         service = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt").read_text()
         self.assertIn("RossSignIn.x11(this)", service)
         self.assertIn("X11DisplayComponent(", service)

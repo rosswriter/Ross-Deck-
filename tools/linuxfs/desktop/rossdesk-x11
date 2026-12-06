@@ -1,12 +1,12 @@
 #!/bin/bash
 # RossDesk: the X11 desktops, MATE and Xfce, on RossDesk's own X server - Termux:X11's, which the app starts with
 # the session and shows in a window of its own ("RossDesk X11"); it is display :0, its socket /tmp/.X11-unix/X0.
-# Run by droiddeck-desktop, as the signed-in user, in place of startplasma-wayland; DD_DESKTOP_KIND says which
+# (Cinnamon too.) Run by droiddeck-desktop, as the signed-in user, in place of startplasma-wayland; DD_DESKTOP_KIND says which
 # desktop. Ends when the desktop does (Log Out and Quit to Android log out of it). A desktop not yet installed is
 # installed first, with apt, in a terminal on the X server, and then started.
 set -u
 kind=${DD_DESKTOP_KIND:-mate}
-case $kind in mate|xfce) ;; *) kind=mate ;; esac
+case $kind in mate|xfce|cinnamon-x11) ;; *) kind=mate ;; esac
 socket=/tmp/.X11-unix/X0
 for _ in $(seq 1 300); do [ -S "$socket" ] && break; sleep 0.1; done
 if [ ! -S "$socket" ]; then
@@ -22,7 +22,7 @@ export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 CLUTTER_BACKEND=x
 export ELECTRON_OZONE_PLATFORM_HINT=x11
 unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND
 # Without proot, the desktop's parts run like its other programs
-export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar"
+export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar:cinnamon-session:cinnamon:nemo:nemo-desktop:csd-xsettings"
 echo "== rossdesk-x11: $kind on display $DISPLAY as $(id -un)"
 # Can a program reach the X server? (Said in the log: the screen itself stays black when nothing can.)
 if python3 -I -c '
@@ -64,6 +64,7 @@ installed() {
   case $kind in
     mate) command -v mate-session >/dev/null 2>&1 && command -v marco >/dev/null 2>&1 && command -v mate-panel >/dev/null 2>&1 ;;
     xfce) command -v xfce4-session >/dev/null 2>&1 && command -v xfwm4 >/dev/null 2>&1 && command -v xfce4-panel >/dev/null 2>&1 ;;
+    cinnamon-x11) command -v cinnamon-session >/dev/null 2>&1 && command -v cinnamon >/dev/null 2>&1 ;;
   esac
 }
 
@@ -93,12 +94,12 @@ for entry in "${ROSSDESK_AUTOSTART:-/etc/xdg/autostart}"/*.desktop; do
   name=${entry##*/}
   case $name in
     *kdeconnect*|baloo*|*[Ee]volution*|blueman*|localsearch*|tracker*|xfce4-screensaver*|xscreensaver*|light-locker*|\
-    mate-screensaver*|*geoclue*|org.kde.discover*|*print-applet*|*orca*|*xdg-user-dirs-kde*|mate-power-manager*) ;;
+    mate-screensaver*|cinnamon-screensaver*|*geoclue*|org.kde.discover*|*print-applet*|*orca*|*xdg-user-dirs-kde*|mate-power-manager*) ;;
     *) continue ;;
   esac
   own=$HOME/.config/autostart/$name
   if [ ! -e "$own" ] || grep -q '^X-RossDesk-Trimmed=1' "$own"; then
-    sed '/^NotShowIn=/d; /^X-RossDesk-Trimmed=/d; 0,/^\[Desktop Entry\]/s//[Desktop Entry]\nNotShowIn=MATE;XFCE;\nX-RossDesk-Trimmed=1/' \
+    sed '/^NotShowIn=/d; /^X-RossDesk-Trimmed=/d; 0,/^\[Desktop Entry\]/s//[Desktop Entry]\nNotShowIn=MATE;XFCE;X-Cinnamon;\nX-RossDesk-Trimmed=1/' \
       "$entry" > "$own"
   fi
 done
@@ -120,6 +121,48 @@ leave_watch() {
 }
 
 mark=$HOME/.local/share/rossdesk/$kind-set
+
+# The keyboard layout, the first time each desktop starts: from Android's language and region (en_GB: the UK
+# layout), written into the desktop's own keyboard settings, where it can be changed afterwards.
+x11_layout() {
+  local region=${LANG%%.*}
+  region=${region#*_}
+  region=$(printf %s "$region" | tr '[:upper:]' '[:lower:]')
+  case $region in
+    ""|us|c|posix) echo us ;;
+    *) if [ -e "/usr/share/X11/xkb/symbols/$region" ]; then echo "$region"; else echo us; fi ;;
+  esac
+}
+keyboard_mark=$HOME/.local/share/rossdesk/$kind-keyboard
+set_keyboard() {
+  [ -e "$keyboard_mark" ] && return 0
+  local layout
+  layout=$(x11_layout)
+  echo "== rossdesk-x11: keyboard layout $layout"
+  command -v setxkbmap >/dev/null 2>&1 && setxkbmap -layout "$layout" 2>/dev/null
+  case $kind in
+    mate) gsettings set org.mate.peripherals-keyboard-xkb.kbd layouts "['$layout']" 2>/dev/null ;;
+    xfce)
+      xfconf-query -c keyboard-layout -p /Default/XkbDisable -n -t bool -s false 2>/dev/null
+      xfconf-query -c keyboard-layout -p /Default/XkbLayout -n -t string -s "$layout" 2>/dev/null
+      xfconf-query -c keyboard-layout -p /Default/XkbVariant -n -t string -s "" 2>/dev/null ;;
+    cinnamon-x11) gsettings set org.gnome.libgnomekbd.keyboard layouts "['$layout']" 2>/dev/null ;;
+  esac
+  mkdir -p "${keyboard_mark%/*}" && : > "$keyboard_mark"
+}
+
+# The text size chosen on RossDesk's sign-in screen (Large 120 dpi, Extra large 144), set at every start; with
+# "As set in the desktop" (DD_X11_DPI empty) the desktop's own setting is left alone.
+set_text_size() {
+  local dpi=${DD_X11_DPI:-}
+  case $dpi in ''|*[!0-9]*) return 0 ;; esac
+  echo "== rossdesk-x11: text at $dpi dpi"
+  case $kind in
+    mate) gsettings set org.mate.font-rendering dpi "$dpi" 2>/dev/null ;;
+    xfce) xfconf-query -c xsettings -p /Xft/DPI -n -t int -s "$dpi" 2>/dev/null ;;
+    cinnamon-x11) gsettings set org.cinnamon.desktop.interface text-scaling-factor "$(awk "BEGIN { print $dpi / 96 }")" 2>/dev/null ;;
+  esac
+}
 case $kind in
   mate)
     export XDG_CURRENT_DESKTOP=MATE XDG_SESSION_DESKTOP=mate DESKTOP_SESSION=mate
@@ -131,6 +174,8 @@ case $kind in
       gsettings set org.mate.screensaver idle-activation-enabled false 2>/dev/null
       mkdir -p "${mark%/*}" && : > "$mark"
     fi
+    set_keyboard
+    set_text_size
     leave_watch & watcher=$!
     mate-session
     rc=$?
@@ -149,11 +194,36 @@ case $kind in
     for icon in "$desktop_dir/Leave.desktop" "$desktop_dir/Quit.desktop"; do
       [ -f "$icon" ] && gio set -t string "$icon" metadata::xfce-exe-checksum "$(sha256sum "$icon" | cut -d' ' -f1)" 2>/dev/null
     done
+    set_keyboard
+    set_text_size
     leave_watch & watcher=$!
     xfce4-session
     rc=$?
     kill "$watcher" 2>/dev/null
     [ "$rc" = 0 ] || say "Xfce stopped ($rc). The session log has the details." ;;
+  cinnamon-x11)
+    export XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_DESKTOP=cinnamon DESKTOP_SESSION=cinnamon2d
+    # Cinnamon draws with OpenGL; here that is Mesa's software renderer (llvmpipe) on the X server, and Cinnamon's own
+    # software-rendering session ("cinnamon2d") is the one made for that
+    export LIBGL_ALWAYS_SOFTWARE=1
+    if [ ! -e "$mark" ]; then
+      gsettings set org.cinnamon.desktop.screensaver lock-enabled false 2>/dev/null
+      gsettings set org.cinnamon.desktop.session idle-delay 0 2>/dev/null
+      gsettings set org.cinnamon desktop-effects false 2>/dev/null
+      gsettings set org.cinnamon startup-animation false 2>/dev/null
+      mkdir -p "${mark%/*}" && : > "$mark"
+    fi
+    set_keyboard
+    set_text_size
+    leave_watch & watcher=$!
+    if [ -x /usr/bin/cinnamon-session-cinnamon2d ]; then
+      cinnamon-session-cinnamon2d
+    else
+      cinnamon-session --session cinnamon2d
+    fi
+    rc=$?
+    kill "$watcher" 2>/dev/null
+    [ "$rc" = 0 ] || say "Cinnamon stopped ($rc). The session log has the details." ;;
 esac
 echo "== rossdesk-x11: $kind ended ($rc)"
 exit $rc

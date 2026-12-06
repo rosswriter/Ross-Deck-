@@ -6,8 +6,8 @@ import java.security.SecureRandom
 
 /**
  * RossDesk: the sign-in screen's settings. The name is the Linux user the app's own uid is called in /etc/passwd
- * (DroidDeck calls it root) and whose home, /home/NAME, the desktop runs in; the desktop is KDE Plasma or LXQt, or MATE or
- * Xfce on RossDesk's X server. The
+ * (DroidDeck calls it root) and whose home, /home/NAME, the desktop runs in; the desktop is KDE Plasma or LXQt, or MATE,
+ * Xfce or Cinnamon on RossDesk's X server. The
  * password, when one is set, only guards the sign-in screen; Linux itself has none (sudo works as before).
  */
 object RossSignIn {
@@ -15,9 +15,16 @@ object RossSignIn {
     const val LXQT = "lxqt"
     const val MATE = "mate"
     const val XFCE = "xfce"
-    private val DESKTOPS = setOf(PLASMA, LXQT, MATE, XFCE)
+    /** Cinnamon on the X server ("cinnamon" alone, from an early Xwayland attempt, still means Plasma). */
+    const val CINNAMON = "cinnamon-x11"
+    private val DESKTOPS = setOf(PLASMA, LXQT, MATE, XFCE, CINNAMON)
     /** The desktops on RossDesk's own X server (Termux:X11's) rather than on its Wayland display. */
-    private val X11_DESKTOPS = setOf(MATE, XFCE)
+    private val X11_DESKTOPS = setOf(MATE, XFCE, CINNAMON)
+
+    /** Text size on the X11 desktops: as set in the desktop itself, or 120 or 144 dpi at every start. */
+    const val TEXT_DESKTOP = "desktop"
+    const val TEXT_LARGE = "large"
+    const val TEXT_XLARGE = "xlarge"
     const val DEFAULT_USER = "jacob"
 
     private fun prefs(context: Context) = context.getSharedPreferences("rossdesk_signin", Context.MODE_PRIVATE)
@@ -42,6 +49,21 @@ object RossSignIn {
 
     @JvmStatic
     fun x11(context: Context): Boolean = desktop(context) in X11_DESKTOPS
+
+    fun textSize(context: Context): String =
+        prefs(context).getString("textSize", TEXT_DESKTOP)?.takeIf { it in setOf(TEXT_DESKTOP, TEXT_LARGE, TEXT_XLARGE) } ?: TEXT_DESKTOP
+
+    fun setTextSize(context: Context, size: String) {
+        prefs(context).edit().putString("textSize", size).apply()
+    }
+
+    /** The dpi rossdesk-x11 sets, or null to leave the desktop's own. */
+    @JvmStatic
+    fun x11Dpi(context: Context): Int? = when (textSize(context)) {
+        TEXT_LARGE -> 120
+        TEXT_XLARGE -> 144
+        else -> null
+    }
 
     fun showAtStart(context: Context): Boolean = prefs(context).getBoolean("showAtStart", true)
 

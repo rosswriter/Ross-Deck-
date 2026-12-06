@@ -36,13 +36,16 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
    - The password only guards the sign-in screen; "passwd" in a terminal sets the Linux one.
    - "Run without proot (experimental)" is off unless you turn it on (DroidDeck has it on): without proot, Linux
      reports everyone as root, so the signed-in name can't apply.
-   - MATE and Xfce are X11 desktops, on RossDesk's own X server: Termux:X11's (GPL-3; its library "lorie" from the
+   - MATE, Xfce and Cinnamon are X11 desktops, on RossDesk's own X server: Termux:X11's (GPL-3; its library "lorie" from the
      commit in `tools/x11/lorie.env`, adapted by `tools/x11/patch_lorie.py` and built by
      `.github/workflows/x11-lorie.yml` into `app/libs/lorie.aar`). The app starts the X server with the session and
      shows it in a window of its own, "RossDesk X11", with Termux:X11's touch, keyboard, clipboard and display
      settings; Linux sees it as display :0. On a large screen the X screen starts at half the tablet's resolution
      (Termux:X11's "scaled" 200%), which you can change in its settings. The first time you choose MATE or Xfce, a
-     terminal on the X server installs it with apt, and it starts when that closes. (An earlier Xfce and Cinnamon on
+     terminal on the X server installs it with apt, and it starts when that closes. Cinnamon runs its software-rendering
+     session (cinnamon2d), on Mesa's llvmpipe. The first time each starts, its keyboard layout is set from Android's
+     language and region (en_GB: the UK layout), in the desktop's own keyboard settings. The sign-in screen's Text
+     size (As set in the desktop, Large 120 dpi, Extra large 144 dpi) is set at every start. (An earlier Xfce and Cinnamon on
      Xwayland, in the Wayland window, were too slow and were dropped.)
    - LXQt runs on labwc, as DroidDeck's own desktop did before KDE. The first time you choose it, it isn't
      installed yet: you get Plasma with a terminal installing LXQt with apt (from Ubuntu's own packages); sign in

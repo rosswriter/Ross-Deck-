@@ -63,7 +63,7 @@ private val Problem = Color(0xFFFF8A80)
 
 /**
  * RossDesk: the sign-in screen shown before the Linux desktop starts - the user's name, the password if one is set,
- * and KDE Plasma, LXQt, MATE or Xfce. It fills the screen, like a desktop's login screen. [onSignIn] runs once the choices are
+ * and KDE Plasma, LXQt, MATE, Xfce or Cinnamon. It fills the screen, like a desktop's login screen. [onSignIn] runs once the choices are
  * saved; [onSettings] shows DroidDeck's own screen (its settings); Back ([onBack]) leaves for Android's home screen.
  * While Android hasn't given RossDesk access to all files, it says so first, with the button that asks.
  */
@@ -80,6 +80,7 @@ fun SignInScreen(
     var desktop by remember { mutableStateOf(RossSignIn.desktop(context)) }
     var showAtStart by remember { mutableStateOf(RossSignIn.showAtStart(context)) }
     var windowButtons by remember { mutableStateOf(RossSignIn.windowButtons(context)) }
+    var textSize by remember { mutableStateOf(RossSignIn.textSize(context)) }
     var password by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     var settingPassword by remember { mutableStateOf(false) }
@@ -163,6 +164,24 @@ fun SignInScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         DesktopChoice("MATE (X11)", "Classic and fast", desktop == RossSignIn.MATE, Modifier.weight(1f)) { desktop = RossSignIn.MATE }
                         DesktopChoice("Xfce (X11)", "Light, as Xubuntu", desktop == RossSignIn.XFCE, Modifier.weight(1f)) { desktop = RossSignIn.XFCE }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        DesktopChoice("Cinnamon (X11)", "As Linux Mint", desktop == RossSignIn.CINNAMON, Modifier.weight(1f)) { desktop = RossSignIn.CINNAMON }
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+                if (desktop == RossSignIn.MATE || desktop == RossSignIn.XFCE || desktop == RossSignIn.CINNAMON) Labelled("Text size") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        for ((value, label) in listOf(
+                            RossSignIn.TEXT_DESKTOP to ("As set" to "In the desktop"),
+                            RossSignIn.TEXT_LARGE to ("Large" to "120 dpi"),
+                            RossSignIn.TEXT_XLARGE to ("Extra large" to "144 dpi"),
+                        )) {
+                            DesktopChoice(label.first, label.second, textSize == value, Modifier.weight(1f)) {
+                                textSize = value; RossSignIn.setTextSize(context, value)
+                            }
+                        }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { showAtStart = !showAtStart }) {

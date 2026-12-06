@@ -1,13 +1,19 @@
 #!/bin/bash
-# RossDesk: installs an X11 desktop, MATE or Xfce (as Xubuntu has it), with apt, in a terminal on RossDesk's X server.
+# RossDesk: installs an X11 desktop, MATE, Xfce (as Xubuntu has it) or Cinnamon, with apt, in a terminal on RossDesk's X server.
 # Started by rossdesk-x11 the first time that desktop is chosen; the desktop starts once this window closes. The
 # desktop itself, then the extras one by one, so a name a release lacks doesn't stop the rest. No screen locker
 # (there is no password check here) and no login manager (RossDesk's sign-in is that).
 kind=${1:-mate}
 case $kind in
+  cinnamon-x11)
+    title="Cinnamon"
+    packages=(cinnamon cinnamon-session cinnamon-settings-daemon cinnamon-control-center nemo muffin
+              gnome-terminal dconf-cli x11-xkb-utils)
+    extras=(cinnamon-l10n nemo-fileroller file-roller gnome-text-editor eog gnome-calculator gnome-system-monitor
+            yaru-theme-gtk yaru-theme-icon adwaita-icon-theme) ;;
   xfce)
     title="Xfce (as Xubuntu has it)"
-    packages=(xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal)
+    packages=(xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal x11-xkb-utils)
     extras=(xfce4-whiskermenu-plugin xubuntu-default-settings greybird-gtk-theme elementary-xfce-icon-theme
             xfce4-appfinder xfce4-notifyd xfce4-pulseaudio-plugin mousepad ristretto thunar-archive-plugin
             yaru-theme-icon) ;;
@@ -15,7 +21,7 @@ case $kind in
     kind=mate
     title="MATE"
     packages=(mate-session-manager marco mate-panel mate-desktop caja mate-terminal mate-settings-daemon
-              mate-control-center mate-themes mate-icon-theme dconf-cli)
+              mate-control-center mate-themes mate-icon-theme dconf-cli x11-xkb-utils)
     extras=(mate-menus mate-applets mate-notification-daemon mate-media pluma eom engrampa atril mate-calc
             mate-system-monitor ubuntu-mate-themes ubuntu-mate-icon-themes yaru-theme-icon) ;;
 esac

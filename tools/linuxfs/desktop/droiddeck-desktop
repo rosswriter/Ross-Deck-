@@ -27,7 +27,7 @@ if [ -n "${DD_DEBUG_DIR:-}" ]; then
 fi
 # RossDesk: signing in. DD_LOGIN_USER is the name given on the app's sign-in screen: the app has named its own Linux
 # user after it (DroidDeck calls that user root), and the desktop runs in that user's own home, /home/NAME. root, or
-# no name, keeps DroidDeck's /root. sudo works as before. DD_DESKTOP_KIND is plasma, lxqt, mate or xfce.
+# no name, keeps DroidDeck's /root. sudo works as before. DD_DESKTOP_KIND is plasma, lxqt, mate, xfce or cinnamon-x11.
 login_user=${DD_LOGIN_USER:-root}
 case $login_user in ''|*[!a-z0-9_-]*|[0-9-]*) login_user=root ;; esac
 desktop_kind=${DD_DESKTOP_KIND:-plasma}
@@ -279,7 +279,7 @@ case ${desktop_kind:-plasma} in
   lxqt)
     if command -v labwc >/dev/null 2>&1 && command -v lxqt-panel >/dev/null 2>&1; then desktop_start=lxqt; else installer=lxqt; fi ;;
   # RossDesk: MATE and Xfce, on the app's X server; rossdesk-x11 installs them first if need be
-  mate|xfce) desktop_start=x11 ;;
+  mate|xfce|cinnamon-x11) desktop_start=x11 ;;
 esac
 if [ -n "$installer" ]; then
   # RossDesk: LXQt was chosen but isn't installed: Plasma this time, with its installer in a terminal on it
