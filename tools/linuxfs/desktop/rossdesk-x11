@@ -126,8 +126,34 @@ leave_watch() {
     where=$(head -n1 "$request")
     rm -f "$request"
     echo "== rossdesk-x11: $where, from RossDesk's menu"
+    : > "$leaving"
     /usr/local/bin/rossdesk-leave "$where"
+    # A desktop that doesn't log out when asked is ended: the session must not carry on behind the menu's choice
+    for _ in $(seq 1 8); do
+      pid=$(cat "$session_pidfile" 2>/dev/null)
+      [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
+      sleep 1
+    done
+    echo "== rossdesk-x11: $kind didn't log out; ending it"
+    kill -TERM "$pid" 2>/dev/null; sleep 3; kill -KILL "$pid" 2>/dev/null
+    return 0
   done
+}
+
+# The desktop's session manager, run so leave_watch can end it if logging out doesn't
+session_pidfile=${XDG_RUNTIME_DIR:-/tmp}/rossdesk-x11-session.$$
+leaving=${XDG_RUNTIME_DIR:-/tmp}/rossdesk-x11-leaving.$$
+rm -f "$session_pidfile" "$leaving"
+run_session() {
+  "$@" &
+  local pid=$!
+  echo "$pid" > "$session_pidfile"
+  wait "$pid"
+  local status=$?
+  # leaving by RossDesk's menu is a clean ending, however the desktop went
+  if [ -e "$leaving" ]; then status=0; fi
+  rm -f "$session_pidfile" "$leaving"
+  return $status
 }
 
 mark=$HOME/.local/share/rossdesk/$kind-set
@@ -187,7 +213,7 @@ case $kind in
     set_keyboard
     set_text_size
     leave_watch & watcher=$!
-    mate-session
+    run_session mate-session
     rc=$?
     kill "$watcher" 2>/dev/null
     [ "$rc" = 0 ] || say "MATE stopped ($rc). The session log has the details." ;;
@@ -207,7 +233,7 @@ case $kind in
     set_keyboard
     set_text_size
     leave_watch & watcher=$!
-    xfce4-session
+    run_session xfce4-session
     rc=$?
     kill "$watcher" 2>/dev/null
     [ "$rc" = 0 ] || say "Xfce stopped ($rc). The session log has the details." ;;
@@ -227,9 +253,9 @@ case $kind in
     set_text_size
     leave_watch & watcher=$!
     if [ -x /usr/bin/cinnamon-session-cinnamon2d ]; then
-      cinnamon-session-cinnamon2d
+      run_session cinnamon-session-cinnamon2d
     else
-      cinnamon-session --session cinnamon2d
+      run_session cinnamon-session --session cinnamon2d
     fi
     rc=$?
     kill "$watcher" 2>/dev/null

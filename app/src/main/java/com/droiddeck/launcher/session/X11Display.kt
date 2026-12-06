@@ -29,6 +29,22 @@ object X11Display {
         active = on
     }
 
+    /** The X window while it is open. */
+    @Volatile
+    private var window: java.lang.ref.WeakReference<android.app.Activity>? = null
+
+    /**
+     * Closes the X window and its task. When the desktop ends (Log Out, Quit to Android) the X window is still in
+     * front, in a task of its own; left open, Android kept it on top, the sign-in screen or Android's home screen
+     * opened behind it, and the last picture of the desktop stayed on screen. (Termux:X11's own stop broadcast isn't
+     * handled by this version of it.)
+     */
+    internal fun close() {
+        val activity = window?.get() ?: return
+        log("closing the X window")
+        activity.runOnUiThread { runCatching { if (!activity.isFinishing) activity.finishAndRemoveTask() } }
+    }
+
     /** Brings the X window forward (it is a task of its own). */
     @JvmStatic
     fun open(context: Context) {
@@ -103,11 +119,18 @@ object X11Display {
                     SessionService.setX11WindowVisible(activity, false)
                 }
             }
-            override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) {}
+            override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) {
+                if (activity !is com.termux.x11.MainActivity) return
+                // a desktop already over (the window restored by Android afterwards) has nothing to show
+                if (!active) { log("X window opened with no desktop running; closing it"); activity.finishAndRemoveTask(); return }
+                window = java.lang.ref.WeakReference(activity)
+            }
             override fun onActivityResumed(activity: android.app.Activity) {}
             override fun onActivityPaused(activity: android.app.Activity) {}
             override fun onActivitySaveInstanceState(activity: android.app.Activity, state: android.os.Bundle) {}
-            override fun onActivityDestroyed(activity: android.app.Activity) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {
+                if (window?.get() === activity) window = null
+            }
         })
     }
 }
@@ -175,6 +198,7 @@ class X11DisplayComponent(private val logFile: File) : SessionPart() {
 
     override fun stop() {
         X11Display.setActive(false)
+        X11Display.close()
         val ctx = app()
         runCatching {
             ctx.sendBroadcast(Intent(com.termux.x11.MainActivity.ACTION_STOP).setPackage(ctx.packageName))
