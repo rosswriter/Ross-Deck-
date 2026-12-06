@@ -307,6 +307,7 @@ public final class LinuxRuntime {
                 bind(cmd, fake.getPath() + ":" + entry[1]);
             }
         }
+        bindCpuinfoWithoutSve(cmd, fakeProc, extraBinds);
         if (unreadablePciDevice()) {
             bind(cmd, new File(root, "etc/droiddeck/empty").getPath() + ":/sys/bus/pci/devices");
         }
@@ -323,6 +324,61 @@ public final class LinuxRuntime {
         List<String> specs = new ArrayList<>();
         for (int i = 0; i + 1 < cmd.size(); i += 2) specs.add(cmd.get(i + 1));
         return specs;
+    }
+
+    /**
+     * RossDesk: on processors whose cores LLVM knows as SVE cores (Cortex-A510/A710/X2 and later) but whose kernel
+     * doesn't offer SVE to programs (Qualcomm's, among others), code that LLVM compiles "for this CPU" uses SVE and
+     * dies with SIGILL: Mesa's llvmpipe did, taking Cinnamon with it on a Lenovo TB390FU (SM8735). Linux there gets a
+     * /proc/cpuinfo naming those cores Cortex-A76, which LLVM compiles for without SVE; the features line, which
+     * LLVM also reads, is the real one.
+     */
+    static void bindCpuinfoWithoutSve(List<String> cmd, File fakeProc, List<String> extraBinds) {
+        if (extraBinds != null) for (String spec : extraBinds) if (spec.endsWith(":/proc/cpuinfo")) return;
+        String real;
+        try {
+            real = new String(Files.readAllBytes(new File("/proc/cpuinfo").toPath()), StandardCharsets.US_ASCII);
+        } catch (IOException | RuntimeException e) {
+            return;
+        }
+        String safe = cpuinfoWithoutSve(real);
+        if (safe == null) return;
+        File fake = new File(fakeProc, "cpuinfo");
+        try {
+            fakeProc.mkdirs();
+            Files.write(fake.toPath(), safe.getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException e) {
+            return;
+        }
+        bind(cmd, fake.getPath() + ":/proc/cpuinfo");
+    }
+
+    /** The cpuinfo to give Linux when SVE cores have SVE turned off, or null when the real one is safe. */
+    static String cpuinfoWithoutSve(String real) {
+        boolean sve = false;
+        for (String line : real.split("\n")) {
+            if (line.startsWith("Features") && (" " + line.substring(line.indexOf(':') + 1) + " ").contains(" sve ")) sve = true;
+        }
+        if (sve) return null;
+        StringBuilder out = new StringBuilder();
+        boolean changed = false;
+        String implementer = "";
+        for (String line : real.split("\n", -1)) {
+            if (line.startsWith("CPU implementer")) implementer = line.substring(line.indexOf(':') + 1).trim();
+            if (line.startsWith("CPU part") && implementer.equalsIgnoreCase("0x41")) {
+                String part = line.substring(line.indexOf(':') + 1).trim();
+                try {
+                    if (Integer.decode(part) >= 0xd40) {
+                        line = line.substring(0, line.indexOf(':') + 1) + " 0xd0b";
+                        changed = true;
+                    }
+                } catch (NumberFormatException e) {
+                }
+            }
+            out.append(line).append('\n');
+        }
+        if (!changed) return null;
+        return out.substring(0, out.length() - 1);
     }
 
     private static void bindPowerVrGpuNode(Context context, List<String> cmd) {
