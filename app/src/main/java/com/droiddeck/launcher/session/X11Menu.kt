@@ -39,7 +39,11 @@ object X11Menu {
 
     private var open: Dialog? = null
 
-    fun install() {
+    private const val LONG_PRESS = "rossdeskLongPressRightClick"
+
+    fun install(context: android.content.Context) {
+        com.termux.x11.RossDeskHooks.longPressRightClick =
+            android.preference.PreferenceManager.getDefaultSharedPreferences(context).getBoolean(LONG_PRESS, true)
         com.termux.x11.RossDeskHooks.menu = java.util.function.Consumer { activity -> activity.runOnUiThread { show(activity) } }
     }
 
@@ -102,6 +106,15 @@ object X11Menu {
                 // Termux:X11 follows its settings as they change: the new way of touching works at once
                 prefs.edit().putString("touchMode", value).apply()
             }
+        }
+        val longPress = prefs.getBoolean(LONG_PRESS, true)
+        row(
+            if (longPress) "Long press opens the menu: on" else "Long press opens the menu: off",
+            "In Simulated touchscreen: a long press right-clicks; touch and move to drag",
+            selected = longPress,
+        ) {
+            prefs.edit().putBoolean(LONG_PRESS, !longPress).apply()
+            com.termux.x11.RossDeskHooks.longPressRightClick = !longPress
         }
         heading("Keyboard and screen")
         row("Show or hide the keyboard", null) {
