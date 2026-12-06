@@ -73,7 +73,12 @@ jobs:
         with:
           path: built
       - name: Install on a clean system and start it on a virtual X screen
+        shell: bash
         run: |
+          # whatever goes wrong shows as annotations on the run's page
+          exec > >(tee test.log) 2>&1
+          trap 'tail -25 test.log | sed "s/^/::error::/"' ERR
+          set -eE
           . /etc/os-release
           case $ID in debian) system="debian${VERSION_ID}" ;; ubuntu) system="ubuntu${VERSION_ID}" ;; esac
           arch=$(dpkg --print-architecture)
@@ -83,10 +88,10 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "./$f" xvfb xauth dbus
           easystroke --help | head -3
           export HOME=$(mktemp -d)
-          set +e
+          set +eE
           xvfb-run -a dbus-run-session -- timeout 8 easystroke show
           rc=$?
-          set -e
+          set -eE
           echo "easystroke ran until stopped: $rc (124 means still running after 8 s)"
           [ "$rc" = 124 ]
 
