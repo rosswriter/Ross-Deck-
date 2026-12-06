@@ -91,9 +91,19 @@ object RossSignIn {
         return hash == digest(p.getString("salt", "") ?: "", password)
     }
 
-    /** An empty [password] removes it. */
+    /**
+     * "Remember the password on this tablet": once the right password has been typed with this ticked, Enter alone
+     * signs in. Only the choice is kept, never the password; setting a new password forgets it.
+     */
+    fun passwordRemembered(context: Context): Boolean = hasPassword(context) && prefs(context).getBoolean("rememberPassword", false)
+
+    fun setPasswordRemembered(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("rememberPassword", on).apply()
+    }
+
+    /** An empty [password] removes it (and a remembered one is forgotten). */
     fun setPassword(context: Context, password: String) {
-        val edit = prefs(context).edit()
+        val edit = prefs(context).edit().putBoolean("rememberPassword", false)
         if (password.isEmpty()) {
             edit.remove("hash").remove("salt")
         } else {
