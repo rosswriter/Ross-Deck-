@@ -15,9 +15,10 @@ if [ ! -S "$socket" ]; then
   exit 1
 fi
 export DISPLAY=:0 XDG_SESSION_TYPE=x11
-# Every toolkit draws on the X server. Unsetting WAYLAND_DISPLAY isn't enough: Wayland-capable toolkits then look for
-# "wayland-0", the app's own display, and draw there out of sight. So the Wayland name leads nowhere.
-export WAYLAND_DISPLAY=rossdesk-x11-session-no-wayland
+# Every toolkit draws on the X server: GTK, Qt, SDL, Firefox and Electron are told so below. WAYLAND_DISPLAY is unset
+# rather than pointed nowhere, since programs built on winit (Rust) take any WAYLAND_DISPLAY as "use Wayland" and
+# stop with "Could not find wayland compositor" when it leads nowhere; unset, they use X.
+unset WAYLAND_DISPLAY WAYLAND_SOCKET
 export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 CLUTTER_BACKEND=x11 MOZ_ENABLE_WAYLAND=0
 export ELECTRON_OZONE_PLATFORM_HINT=x11
 # OpenGL on the X server is Mesa's software renderer, llvmpipe. The GPU path droiddeck-desktop may have chosen for
