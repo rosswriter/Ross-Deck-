@@ -25,6 +25,8 @@ export ELECTRON_OZONE_PLATFORM_HINT=x11
 # Wayland (zink, over Vulkan) can't draw through X here: Cinnamon got "ZINK: failed to choose pdev" and crashed.
 unset MESA_LOADER_DRIVER_OVERRIDE LIBGL_KOPPER_DRI2 LIBGL_KOPPER_DISABLE
 export GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
+# Programs drawing with wgpu (Rust: ArtCraft Launcher) flicker on the X server through Vulkan; through OpenGL they don't
+export WGPU_BACKEND=gl
 unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND
 # Without proot, the desktop's parts run like its other programs
 export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar:cinnamon-session:cinnamon:nemo:nemo-desktop:csd-xsettings"
