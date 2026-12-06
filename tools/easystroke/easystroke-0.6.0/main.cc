@@ -378,7 +378,9 @@ void App::on_activate() {
 	unsetenv("DESKTOP_AUTOSTART_ID");
 
 	signal(SIGINT, &sig_int);
-	signal(SIGCHLD, SIG_IGN);
+	// SIGCHLD is no longer ignored: with it ignored, every child's exit status is lost, and GTK's image loading
+	// (glycin, which runs its decoders as child processes) failed with "No child processes" and aborted. Commands are
+	// started by spawn_detached() instead, which leaves no zombies.
 
 	dpy = XOpenDisplay(nullptr);
 	if (!dpy) {

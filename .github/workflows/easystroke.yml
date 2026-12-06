@@ -67,11 +67,9 @@ jobs:
         system: ['debian:13', 'ubuntu:26.04']
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
-    # Ubuntu 26.04 loads icons through glycin, which runs its image decoders in a bwrap sandbox: a container needs
-    # to be privileged for that, as a real system or RossDesk is not
-    container:
-      image: ${{ matrix.system }}
-      options: --privileged
+    # Not privileged, on purpose: Ubuntu 26.04 loads icons through glycin, whose decoders are child processes, and
+    # Easystroke used to ignore SIGCHLD, so glycin failed ("No child processes") and GTK aborted - here and in RossDesk
+    container: ${{ matrix.system }}
     steps:
       - uses: actions/download-artifact@v4
         with:

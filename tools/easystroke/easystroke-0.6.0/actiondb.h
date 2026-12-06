@@ -28,6 +28,8 @@
 
 class Action;
 class Command;
+
+bool spawn_detached(const char *file, const char *arg0, const char *arg1, const char *arg2);
 class SendKey;
 class SendText;
 class Scroll;

@@ -19,6 +19,8 @@
 #include <glibmm/i18n.h>
 
 #include <iostream>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <fstream>
 #include <string>
 #include <boost/archive/text_oarchive.hpp>
@@ -118,15 +120,26 @@ template<class Archive> void StrokeInfo::serialize(Archive & ar, const unsigned 
 
 using namespace std;
 
-void Command::run() {
+// Runs a program with nothing left to reap: a short-lived child starts it and exits at once, and the program
+// itself is then adopted by init.
+bool spawn_detached(const char *file, const char *arg0, const char *arg1, const char *arg2) {
 	pid_t pid = fork();
-	switch (pid) {
-		case 0:
-			execlp("/bin/sh", "sh", "-c", cmd.c_str(), nullptr);
-			exit(1);
-		case -1:
-			printf(_("Error: can't execute command \"%s\": fork() failed\n"), cmd.c_str());
+	if (pid == -1)
+		return false;
+	if (pid == 0) {
+		if (fork() == 0) {
+			execlp(file, arg0, arg1, arg2, nullptr);
+			_exit(1);
+		}
+		_exit(0);
 	}
+	waitpid(pid, nullptr, 0);
+	return true;
+}
+
+void Command::run() {
+	if (!spawn_detached("/bin/sh", "sh", "-c", cmd.c_str()))
+		printf(_("Error: can't execute command \"%s\": fork() failed\n"), cmd.c_str());
 }
 
 ButtonInfo Button::get_button_info() const {
