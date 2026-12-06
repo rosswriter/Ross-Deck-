@@ -9,6 +9,13 @@ Local changes (on top of 2.14.0-6)
   GTK 3 selects an entry's text when it takes the focus, so typing replaced
   the path; the cursor now sits at the end, as in the original ROX-Filer.
   This applies to all minibuffer modes (Goto, Shell, Select If, etc.).
+* "/" key: now opens the Goto bar every time. Within 1.5 seconds of typing
+  a letter, the type-ahead file search swallowed the "/", so the bar opened
+  only some of the time. "/" is now handled before type-ahead (no filename
+  can contain one); text boxes such as rename still receive it as text.
+* Ctrl+G: new shortcut that also opens the Goto bar. It works even while a
+  text box has the focus; if the Goto bar is already open, it resets it
+  to the current folder's path.
 
 2026-10-28 Rox-Filer2 2.14.0-6
 

@@ -1952,6 +1952,37 @@ gint filer_key_press_event(GtkWidget	*widget,
 	if (!focus)
 		gtk_widget_grab_focus(GTK_WIDGET(view));
 
+	/* '/' always opens the Goto bar. It used to go through the menu
+	 * accelerator, which only runs after type-ahead and the file view
+	 * have seen the key; within 1.5 seconds of typing a letter the
+	 * type-ahead search swallowed the '/' (no filename can contain one),
+	 * so the Goto bar opened only some of the time. Text entries (rename
+	 * boxes, path fields) still receive '/' as ordinary text.
+	 */
+	if ((key == GDK_KEY_slash || key == GDK_KEY_KP_Divide) &&
+	    !(event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK |
+			      GDK_SUPER_MASK | GDK_META_MASK | GDK_HYPER_MASK)) &&
+	    filer_window->minibuffer &&
+	    filer_typeahead_focus_allows(filer_window, focus))
+	{
+		filer_typeahead_reset(filer_window);
+		minibuffer_show(filer_window, MINI_PATH);
+		return TRUE;
+	}
+
+	/* Ctrl+G also opens the Goto bar. Unlike '/', it works even while a
+	 * text box (including the Goto bar itself) has the focus. */
+	if ((key == GDK_KEY_g || key == GDK_KEY_G) &&
+	    (event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK |
+			     GDK_SUPER_MASK | GDK_META_MASK | GDK_HYPER_MASK))
+		== GDK_CONTROL_MASK &&
+	    filer_window->minibuffer)
+	{
+		filer_typeahead_reset(filer_window);
+		minibuffer_show(filer_window, MINI_PATH);
+		return TRUE;
+	}
+
 	/* Plain typing in the file view performs an incremental prefix lookup.
 	 * This is intentionally handled before Backspace's historical parent-dir
 	 * shortcut so Backspace can edit an active type-ahead prefix. */

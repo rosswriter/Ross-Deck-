@@ -1,0 +1,126 @@
+# Rox-Filer2 2.14.0-6 (GTK 3 ROX-Filer) with Jacob's fixes - mouse wheel, "/" and Ctrl+G for the Goto bar - from
+# tools/rox-filer2, packaged for Ubuntu 26.04 (the Linux inside RossDesk), ARM64 and AMD64, with the project's own
+# build-package.sh. Each package is installed on a clean Ubuntu 26.04 and started on a virtual X screen before it is
+# published as the release "rox-filer2-ubuntu26.04".
+
+name: Rox-Filer2 for Ubuntu 26.04
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/rox-filer2.yml
+      - tools/rox-filer2/**
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:26.04
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential meson ninja-build pkg-config python3 gettext \
+            dpkg-dev file ca-certificates git \
+            libgtk-3-dev libxml2-dev libsm-dev libice-dev libx11-dev \
+            shared-mime-info
+
+      - uses: actions/checkout@v4
+
+      - name: Build the package
+        shell: bash
+        run: |
+          set -o pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cd tools/rox-filer2/ROX-Filer2-main
+          if ! ./build-package.sh 2>&1 | tee build.log; then
+            grep -E "error|Error|ERROR" build.log | head -9 | sed 's/^/::error::/'
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/built"
+          for f in output/*.deb; do
+            b=$(basename "$f" .deb)
+            cp "$f" "$GITHUB_WORKSPACE/built/${b%_*}_ubuntu26.04_${b##*_}.deb"
+          done
+          ls -l "$GITHUB_WORKSPACE/built"
+          dpkg-deb --info "$GITHUB_WORKSPACE"/built/*.deb | sed -n '/Package:/,/Depends:/p'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rox-filer2-${{ matrix.arch }}
+          path: built/*.deb
+          if-no-files-found: error
+
+  test:
+    needs: deb
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    # privileged, as GTK on Ubuntu 26.04 loads icons through glycin's bwrap sandbox
+    container:
+      image: ubuntu:26.04
+      options: --privileged
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rox-filer2-${{ matrix.arch }}
+          path: built
+      - name: Install on a clean system and start it on a virtual X screen
+        shell: bash
+        run: |
+          exec > >(tee test.log) 2>&1
+          trap 'tail -9 test.log | sed "s/^/::error::/"' ERR
+          set -eE
+          f=$(ls built/*.deb)
+          apt-get update > /dev/null
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "./$f" xvfb xauth dbus > apt.log
+          echo "installed $f"
+          command -v rox
+          export HOME=$(mktemp -d)
+          set +eE
+          xvfb-run -a dbus-run-session -- timeout 8 rox -n /usr
+          rc=$?
+          set -eE
+          echo "rox ran until stopped: $rc (124 means still running after 8 s)"
+          [ "$rc" = 124 ]
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          cp built/*/*.deb .
+          sha256sum *.deb > SHA256SUMS
+          cat SHA256SUMS
+          tag=rox-filer2-ubuntu26.04
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
+            --title "Rox-Filer2 2.14.0-6 for Ubuntu 26.04 (wheel, / and Ctrl+G fixes)" \
+            --notes "Rox-Filer2 2.14.0-6 with the mouse-wheel, \"/\" and Ctrl+G Goto-bar fixes (tools/rox-filer2), built on Ubuntu 26.04 for ARM64 and AMD64. Install with: sudo apt install ./rox-filer2_2.14.0-6_ubuntu26.04_arm64.deb"
