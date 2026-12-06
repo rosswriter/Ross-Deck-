@@ -77,7 +77,7 @@ jobs:
         run: |
           # whatever goes wrong shows as annotations on the run's page
           exec > >(tee test.log) 2>&1
-          trap 'tail -25 test.log | sed "s/^/::error::/"' ERR
+          trap 'tail -9 test.log | sed "s/^/::error::/"' ERR
           set -eE
           . /etc/os-release
           case $ID in debian) system="debian${VERSION_ID}" ;; ubuntu) system="ubuntu${VERSION_ID}" ;; esac
@@ -85,8 +85,10 @@ jobs:
           f=$(ls built/*/easystroke_*-1${system}_${arch}.deb)
           echo "testing $f"
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "./$f" xvfb xauth dbus
-          easystroke --help | head -3
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "./$f" xvfb xauth dbus > apt.log
+          echo "installed"
+          easystroke --help > help.txt
+          head -3 help.txt
           export HOME=$(mktemp -d)
           set +eE
           xvfb-run -a dbus-run-session -- timeout 8 easystroke show
