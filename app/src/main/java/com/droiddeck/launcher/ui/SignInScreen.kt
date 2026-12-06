@@ -117,6 +117,7 @@ fun SignInScreen(
             ) {
                 Text("RossDesk", color = Ink, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
                 Text(if (settingPassword) "Set a password" else "Sign in to the Linux desktop", color = Muted, fontSize = 16.sp)
+                Text("Build " + com.droiddeck.launcher.BuildConfig.ROSSDESK_BUILD, color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 if (settingPassword) {
                     PasswordSetter(onDone = { settingPassword = false; problem = null })

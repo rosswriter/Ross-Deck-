@@ -93,7 +93,7 @@ object X11Menu {
         })
 
         list.addView(TextView(activity).apply {
-            text = "RossDesk"
+            text = "RossDesk  ·  build " + com.droiddeck.launcher.BuildConfig.ROSSDESK_BUILD
             setTextColor(INK)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             typeface = Typeface.DEFAULT_BOLD
