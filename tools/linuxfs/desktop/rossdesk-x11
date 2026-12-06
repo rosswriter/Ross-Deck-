@@ -20,6 +20,10 @@ export DISPLAY=:0 XDG_SESSION_TYPE=x11
 export WAYLAND_DISPLAY=rossdesk-x11-session-no-wayland
 export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 CLUTTER_BACKEND=x11 MOZ_ENABLE_WAYLAND=0
 export ELECTRON_OZONE_PLATFORM_HINT=x11
+# OpenGL on the X server is Mesa's software renderer, llvmpipe. The GPU path droiddeck-desktop may have chosen for
+# Wayland (zink, over Vulkan) can't draw through X here: Cinnamon got "ZINK: failed to choose pdev" and crashed.
+unset MESA_LOADER_DRIVER_OVERRIDE LIBGL_KOPPER_DRI2 LIBGL_KOPPER_DISABLE
+export GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
 unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND
 # Without proot, the desktop's parts run like its other programs
 export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar:cinnamon-session:cinnamon:nemo:nemo-desktop:csd-xsettings"
