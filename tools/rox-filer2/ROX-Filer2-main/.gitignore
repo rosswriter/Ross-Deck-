@@ -1,0 +1,31 @@
+# Ignore emacs backup files
+*~
+# 2.13.0-9: data/man/rox.1 is a tracked source file; do not ignore rox.1 globally.
+# and buildfiles
+ROX-Filer/ROX-Filer
+ROX-Filer/ROX-Filer.dbg
+rox-find/rox-find
+ROX-Filer/build/
+ROX-Filer/src/autom4te.cache/
+ROX-Filer/src/config.log
+ROX-Filer/src/configure
+
+# Meson build output
+/build/
+build-meson/
+builddir/
+meson-logs/
+meson-private/
+
+# Package/release output
+/output/
+/build-gate/
+/build-asan/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Dedicated native package builder work directories
+/build-arch/
+/build-void/

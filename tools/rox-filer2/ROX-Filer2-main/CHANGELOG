@@ -1,0 +1,2332 @@
+Local changes (on top of 2.14.0-6)
+
+* Mouse wheel: the list (details) view now scrolls with the wheel. It is a
+  bare GtkTreeView with ROX's own scrollbar beside it, so nothing in GTK 3
+  moved it. Both views now also accept GTK 3 "smooth" scroll events, which
+  many mice (XInput 2) and touchpads send instead of plain wheel clicks.
+  New shared helper rox_wheel_scroll() in gui_support.c.
+* Goto bar ("/" key): the path is no longer selected when the bar opens.
+  GTK 3 selects an entry's text when it takes the focus, so typing replaced
+  the path; the cursor now sits at the end, as in the original ROX-Filer.
+  This applies to all minibuffer modes (Goto, Shell, Select If, etc.).
+
+2026-10-28 Rox-Filer2 2.14.0-6
+
+* Version-only release correction: align the Meson-generated executable
+  version, AppInfo, translations, man pages, manuals and package metadata.
+* Add a packaging preflight check that refuses to build if the version in
+  meson.build differs from ROX-Filer/AppInfo.xml.
+* Context menu: show up to three MIME-associated applications directly;
+  with four or more, move all matching applications into a translated
+  "Open With" submenu with a "Choose Another Application..." entry.
+  The standalone chooser is hidden when grouped to avoid duplicates, while
+  custom file actions remain independent. Works in Classic and Modern.
+* Other file-manager functions unchanged since 2.14.0-5.
+
+2026-10-24 Rox-Filer2 2.14.0-5
+
+* Copy/move: the progress bar now follows the bytes really written to the
+  destination device, with the classic engine (cp/mv) and with rsync.  It used
+  to advance per top-level item (one ISO: 0% -> 100%) and the window closed
+  while the kernel was still writing to a USB stick.  New transfer_progress.c
+  confirms data with sync_file_range() (FUSE block filesystems: the device's
+  sectors-written counter) and flushes only the destination filesystem with
+  syncfs() before the operation ends.  The window shows "X of Y", the remaining
+  time and, while the kernel finishes writing, "Writing to the device. Do not
+  remove it until this window closes." (Cancel is insensitive in that phase).
+* Copy/move as root to FAT, exFAT, NTFS, SMB or FUSE no longer reports a false
+  error: cp gets --no-preserve=ownership and rsync --no-owner --no-group there.
+  Before, rsync exited 23 and a move left the source in place (two copies).
+* mv/cp messages printed on stderr by a command that exits 0 are logged, not
+  reported as "Failed to move/copy" (fork_exec_wait() treated any stderr text
+  as an error).
+* Fix a possible permanent hang at the start of any file operation: the action
+  child is forked from a threaded process and could inherit child_reap_mutex
+  locked by a drive/image worker thread; it is now disabled in that child,
+  which has no SIGCHLD reaper (rox_child_reap_disable()).
+* Wayland: opening a panel (--top/--bottom/--left/--right or a saved session)
+  crashed with SIGSEGV: keep_below() and window_put_just_above() sent
+  _NET_WM_STATE / XConfigureWindow through a NULL X Display.  Both are now
+  X11-only; on Wayland the compositor owns stacking.
+* Wayland: a pinboard or panel icon with a keyboard shortcut crashed the same
+  way (initModifiers() -> XGetModifierMapping(NULL)).  Global key grabs are
+  X11-only; the shortcut is kept in the configuration for X11 sessions.
+  Panel applets (GtkSocket/XEmbed, X11-only) stay ordinary icons on Wayland.
+* Three new runtime strings, translated in all eleven catalogues (1675/1675).
+
+2026-09-18 Rox-Filer2 2.13.0-8
+
+* Add optional startup automount to Options > Drives, inspired by PMADAS but
+  implemented entirely through the shared Rox-Filer2 drive/mount backend.
+* Keep automount disabled by default; optionally include removable USB/SD
+  storage with a second preference.
+* Exclude network shares, MTP/PTP/iOS devices, mounted images, optical media,
+  encrypted containers, swap/technical filesystems and system partitions.
+* Mount eligible volumes serially after the UI is ready, avoiding simultaneous
+  authentication prompts in normal-user sessions.
+* Store both preferences in the standard Rox-Filer2 XDG Options file; no
+  PMADAS startup script or separate configuration file is created.
+* Translate all new Options strings in the eleven maintained runtime catalogs.
+
+2026-09-18 Rox-Filer2 2.13.0-7
+
+* Add a visible quick eject/unmount arrow to every mounted partition in the
+  Classic Partitions popover and Modern Devices sidebar, matching ROX Desktop.
+* The arrow is also the mounted-state indicator: it is shown only while the
+  volume is mounted and disappears after a successful unmount/eject.
+* Clicking the arrow unmounts normal volumes and performs safe Eject for media
+  that support it; foreign mounts managed by another application remain untouched.
+* Reuse the existing translated Unmount/Eject strings; no new runtime strings.
+
+2026-09-18 Rox-Filer2 2.13.0-6
+
+* Samba usershare UI: add a simple Shared Folders manager in the Samba menu
+  while keeping the quick Share Folder action on directory context menus.
+* Shared Folders can be opened, edited or stopped from one list.
+* Share Folder is hidden when the Samba `net` helper is unavailable.
+* Prefer the `folder-publicshare` themed icon with a safe fallback.
+* Shared folders receive a small `emblem-shared` overlay when the active icon
+  theme provides one; no private icon is forced.
+* All new strings are translated in ar, ca, de, es, fr, hu, it, ja, pt, ru
+  and zh (English remains the source fallback).
+
+2026-09-13 Rox-Filer2 2.13.0-5
+
+- Unify Options opening between Classic and Modern: Modern now routes through the same `menu_show_options()` path used by Classic instead of calling `options_show()` directly.
+- Keep Options at a 960x600 initial size and add a 900x540 minimum geometry hint so tiling/modern-window paths cannot squeeze the right-hand settings page back to the compact layout.
+- Preserve all 2.13.0-4 behavior and translations unchanged.
+
+2026-09-13 Rox-Filer2 2.13.0-4
+
+- Fix the Options geometry regression: `options_show()` still forced the window back to 640x400 after it was shown, overriding the wider default introduced in 2.13.0-3.
+- Apply a real 960x600 initial Options size after widget realisation, while keeping the window fully resizable.
+- Keep the category tree compact so the additional width goes primarily to the right-hand settings page.
+- Preserve all 2.13.0-3 functionality unchanged.
+
+2026-09-13 Rox-Filer2 2.13.0-3
+
+- Increase the default Options window from 640x400 to 920x560 so the Interface/Modern preview, explanatory text and newer controls are readable without being cramped.
+- Keep the Options window fully resizable; this is only a better initial geometry and does not impose a fixed size.
+- Preserve all 2.13.0-2 Samba sharing, Modern tab/new-instance routing and optional Close Window functionality unchanged.
+
+2026-09-13 Rox-Filer2 2.13.0-2
+
+- Fix the 2.13.0-1 Samba usershare build failure by including `global.h` before `i18n.h`, making the GTK3 `RoxItemFactoryEntry` compatibility type visible to `samba_share.c`.
+- Fix Modern tab activation: tab toggle state is now synchronized explicitly, clicking any inactive tab reliably makes it active/restores its path and view state, and the file view receives focus after the switch.
+- Add **Modern > New Rox-Filer2 instances** in Options, allowing ordinary new-window navigation from a Modern window and forwarded Rox-Filer2 requests to open as a **New Window** (default) or **New Tab**. Explicit New Window actions, custom WM-class requests and window-ID RPC requests remain separate windows.
+- Restore the historical optional **Close Window** toolbar control for tiling window managers such as SpectrWM and BSPWM. It remains disabled by default, is configurable through the existing Toolbar customizer, and Modern mirrors the same setting with a close button in its navigation bar.
+- Keep the Samba usershare feature rootless/runtime-optional and preserve all 2.13.0-1 sharing functionality.
+
+2026-09-13 Rox-Filer2 2.13.0-1
+
+- Start the Rox-Filer2 2.13 series with native rootless Samba folder sharing inspired by the workflow of thunar-shares-plugin, without ThunarX or XFCE dependencies.
+- Add **Share Folder...** to the shared Classic/Modern folder context menu. The dialog can create, edit or remove a Samba usershare, set the share name/comment, allow write access and enable guest access when Samba permits it.
+- Use `net usershare` directly as the current user; Rox-Filer2 never elevates itself for this action. `testparm` is queried when available for `usershare owner only` and `usershare allow guests`.
+- Keep Samba fully runtime-optional: missing commands or an unconfigured usershare environment produce a clear dialog and never prevent Rox-Filer2 from starting.
+- Ask before adding the Unix folder permissions required by writable/guest shares, matching the practical behavior of established usershare frontends.
+- Recommend Samba command-line/server packages in Debian packaging and expose Samba as optional integration in the Arch/Void builders.
+- Extend all eleven runtime catalogues for the new sharing UI and errors.
+
+2026-09-12 Rox-Filer2 2.12.2-99
+
+- Fix Classic type-ahead selection when a non-text toolbar control such as Partitions owns keyboard focus; printable typing now starts the same filename-prefix search already working in Modern.
+- Restrict type-ahead suppression to actual text-input widgets (minibuffer, path/location entries, spin/editable controls and text views) instead of requiring the file view to own focus before typing begins.
+- Move keyboard focus to the matched file view as soon as a prefix match is selected, so subsequent characters refine the same search consistently in Classic and Modern.
+- Preserve the complete 2.12.2-98 timeout, UTF-8 matching, Backspace and shortcut behavior with no new runtime strings.
+
+2026-09-12 Rox-Filer2 2.12.2-98
+
+- Add PCManFM-style type-ahead filename selection to the shared filer backend, so typing letters immediately highlights the first visible filename matching the accumulated prefix in both Classic and Modern interfaces.
+- Make matching case-insensitive and UTF-8 aware, reset the prefix after 1.5 seconds of inactivity, and let Backspace refine an active prefix without changing the historical parent-directory behavior when no prefix is active.
+- Preserve ROX keyboard behavior for numeric selection groups, Space selection toggling and modified Ctrl/Alt/Super shortcuts; path/minibuffer text entry is never intercepted.
+- Keep the implementation view-independent so icon/collection and detailed-list views behave consistently.
+
+2026-09-11 Rox-Filer2 2.12.2-97
+
+- Fix the Apple portable-device configure probe: detect `libimobiledevice-1.0` metadata with the same `pkg-config --modversion` check used manually instead of requiring a fully linkable development dependency graph that Rox-Filer2 never links.
+- Report `idevice_id` and `ifuse` separately in the Meson summary so Apple runtime readiness is visible and cannot be confused with development-package linkability.
+- Make Debian dependency generation portable to Essora/Puppy: use `dpkg-shlibdeps` when available, but fall back to the known core GTK3/GLib/XML/X11 runtime package set when dpkg-dev is intentionally absent.
+- Allow advanced packagers to override the fallback with `ROX_DEB_SHLIBS_DEPENDS` without changing the source tree.
+
+2026-09-11 Rox-Filer2 2.12.2-96
+
+- Make build-package.sh portable to Puppy/Essora systems where a standalone `cp` command is absent from PATH: use normal cp when available and transparently fall back to the BusyBox cp applet.
+- Use the resolved copy backend for Debian staging, AppDir/MIME payload copies, portable-tree creation and optional Arch staging so a completed Meson build is not lost during packaging.
+- Keep the generated Arch PKGBUILD unchanged because native Arch installations provide coreutils cp.
+
+2026-09-11 Rox-Filer2 2.12.2-95
+
+- Add runtime-optional portable-device discovery and mounting without GVfs: Android/MTP via simple-mtpfs or jmtpfs, PTP cameras via gphoto2/gphotofs, and iPhone/iPad via libimobiledevice tools plus ifuse.
+- Show portable devices in a dedicated Portable Devices group in both the Classic Partitions popover and the Modern Devices sidebar, while keeping Rox-Filer2-mounted ISO/SFS images in Mounted Images.
+- Include non-block mountpoints under /media so externally mounted FUSE/media filesystems can be opened and unmounted from the same drive UIs.
+- Watch /sys/bus/usb/devices in addition to GVolumeMonitor so USB portable-device changes refresh promptly; the 45-second poll remains only a safety net.
+- Probe libmtp, libgphoto2 and libimobiledevice at Meson configure time without linking the main executable to them; missing optional mobile stacks never prevent Rox-Filer2 from compiling or starting.
+- Recommend the Debian MTP/PTP/iOS helper/runtime packages instead of making them hard Depends, and extend the release gate against accidental hard mobile-library ELF dependencies.
+
+2026-09-11 Rox-Filer2 2.12.2-94
+
+- Add privilege-aware window-frame icons: normal-user Rox-Filer2 windows use the existing blue ROX-Filer icon and effective UID 0 uses the new orange ROX-Filer-root icon.
+- Keep the privilege icon stable while navigating; per-directory `.DirIcon`/globicons no longer replace the filer window frame icon.
+- Install `ROX-Filer.svg` and `ROX-Filer-root.svg` under `/usr/share/pixmaps`, while retaining the normal blue icon for menu/application identity.
+- Bundle the orange icon inside the ROX AppDir as a portable/source-tree fallback and validate both icons in the release gate.
+
+2026-09-11 Rox-Filer2 2.12.2-93
+
+- Make libsmbclient a true runtime-optional enhancement: Rox-Filer2 no longer has a hard ELF dependency on libsmbclient.so.0.
+- Load libsmbclient lazily with dlopen/dlsym for SMB share listing and post-failure diagnostics; if it is absent, Rox-Filer2 still starts and ordinary file-manager features remain available.
+- Keep mount.cifs independent from libsmbclient so direct SMB mounting can still work when cifs-utils is present.
+- Remove libsmbclient development files from the build requirements and switch Debian libsmbclient0 from a hard dependency path to Recommends.
+- Make Debian, Arch and Void builders use automatic SMB runtime-loader mode and add release-gate checks preventing a future hard libsmbclient dependency regression.
+- Replace the obsolete “This build has no libsmbclient support” message with a runtime-availability message in all eleven catalogues.
+
+2026-09-11 Rox-Filer2 2.12.2-92
+
+- Show only image loops created by Rox-Filer2 Image Mounter; never enumerate Puppy's or the system's other /dev/loop devices.
+- Publish active Rox-Filer2 ISO/SFS/SquashFS/IMG mounts in Classic Partitions and the Modern Devices sidebar under a separate Mounted Images group.
+- Use the original image filename as the visible label while retaining the exact loop/block device and mountpoint internally.
+- Unmounting a managed image from either drive UI removes the mount, detaches its loop device, clears Image Mounter state and refreshes both interfaces immediately.
+- Keep managed image loops out of the Rox-Filer2 Desktop drive-icon layer; this release exposes them only in the requested Partitions/Devices UIs.
+- Add the Mounted Images label to all eleven runtime catalogues.
+
+2026-09-09 Rox-Filer2 2.12.2-91
+
+- Add separate Options switches for confirming Move to Trash and Delete Permanently.
+- Keep both confirmations enabled by default; users can disable either one independently.
+- Wire the preferences into the shared action backend so Classic and Modern behave identically.
+- Remove the misleading permanent-delete quiet toggle from Options; the legacy internal action option remains for compatibility with older code paths.
+- Translate the two new Options labels in all eleven runtime catalogues.
+- Credit rockedge and Sofiya in `build_void.sh` for the Void/KLV XBPS packaging solution and link to the forum discussion where the packaging work was developed.
+
+2026-09-08 Rox-Filer2 2.12.2-90
+
+- Fix desktop/Modern drive mounting on normal-user distributions by using pkexec instead of relying on udisksctl as the authorization path.
+- Add a package-owned `/usr/lib/rox-filer2/rox-mount-helper` that accepts only validated mount, unmount and eject operations and never executes a shell.
+- Add a polkit policy for the fixed helper path; Puppy/root sessions keep the direct mount/umount path unchanged.
+- Mount FAT/exFAT/NTFS removable filesystems with the authenticated user's uid/gid so normal-user mounts are usable after authorization.
+- Keep the existing Image Mounter behaviour separate; its root/udisksctl loop-image path is unchanged in this release.
+- Map the upstream `2.12.2-90` release to Void/XBPS `2.12.2.90_1` in `build_void.sh`, preserving the upstream version while following XBPS version/revision conventions.
+- Make `build_void.sh` emit validated versioned XBPS dependency patterns instead of invalid bare package names.
+
+2026-09-05 Rox-Filer2 2.12.2-89
+
+- Keep each application's real icon in Rox-Filer2 menus but clamp oversized file/pixbuf/GIcon menu artwork to a maximum of 18 px while preserving aspect ratio.
+- Prevent large absolute-path .desktop/AppDir icons from expanding a single Open With or custom-action menu row.
+- Add separate native build_arch.sh and build_void.sh builders to the source tree; the original build-package.sh remains independent.
+
+2026-09-05 Rox-Filer2 2.12.2-88
+
+- Fix the 2.12.2-87 Modern UI build failure by declaring modern_tabs_sync_current() before its first use.
+- Keep the 2.12.2-87 mounted-image tab navigation fix unchanged; this release is a compile-order correction only.
+
+2026-09-05 Rox-Filer2 2.12.2-87
+
+- Fix Modern Image Mounter integration so a mounted ISO/SFS/SquashFS/IMG opens as the real directory of the new tab, not only as a tab label.
+- Keep the Modern location entry, file view, tab path and navigation state synchronized with the actual mountpoint.
+- Cancel any pending initial Modern session-restore idle before an explicit new-tab navigation so stale startup state cannot compete with the requested mountpoint.
+
+2026-09-05 Rox-Filer2 2.12.2-86
+
+- Make asynchronous Image Mounter jobs safe if their originating filer/progress windows are destroyed.
+- Wait for IMG partition sets to stabilize before deciding between automatic single-partition mount and the chooser.
+- Use XDG_RUNTIME_DIR only when explicitly supplied; otherwise keep image-mounter state in transient /tmp storage.
+- Run failed-state rollback outside the GTK thread and verify the unmount command before reporting success.
+- Remove stale compiled ROX-Filer/ROX-Filer.dbg/rox-find binaries from the source tree and add source-hygiene checks.
+- Synchronize version metadata, manuals, man pages, Debian changelog and translation headers.
+
+2026-09-05 Rox-Filer2 2.12.2-85
+
+- Fix the Image Mounter include-order build failure introduced in 2.12.2-84.
+- Move loop setup, partition probing, mount and unmount work to GTask workers so GTK remains responsive.
+- Reject state-file mountpoints outside /media/rox-filer2-images before privileged cleanup.
+- Sort IMG partitions numerically and label them with their real partition numbers.
+- Roll back a successful mount when its state cannot be saved.
+- Resolve privileged helpers through fixed system directories rather than an inherited PATH.
+- Add Image Mounter documentation to every localized manual.
+
+2026-09-05 Rox-Filer2 2.12.2-84
+
+- Add native image_mounter.c/image_mounter.h, independent of Puppy filemnt and GVfs.
+- Add context actions Mount Image, Open Mounted Image and Unmount Image using system-theme icons.
+- Mount ISO, SFS, SquashFS/SQFS and raw IMG read-only.
+- For partitioned IMG files, auto-select a single partition or show a GTK chooser for multiple partitions.
+- Open successful mounts directly in Rox-Filer2: new Modern tab or Classic filer window.
+- Use direct losetup/mount when root and udisksctl for normal-user sessions.
+- Extend shared MIME globs for SFS/SquashFS/ISO/IMG on older distributions.
+- Translate all Image Mounter UI and error strings in the eleven runtime catalogues.
+
+2026-09-04 Rox-Filer2 2.12.2-83
+
+- Use the user-supplied 2.12.2-82 correctness/infrastructure source as the new base.
+- Simplify Modern Help to Show Help Files + About; remove the direct Manual menu item.
+- Open bundled Manual*.html with defaultbrowser on Puppy and x-www-browser on Essora/other distributions, with fallback to the normal Rox browser launcher.
+- Keep generic HTML MIME handling unchanged; the browser override applies only to Rox-Filer2's bundled manuals.
+- Add the official Rox-Filer2 SVG logo to every generated localized HTML manual.
+- Verify all eleven runtime PO catalogues have no empty or fuzzy translations and all twelve manual languages contain every required section.
+- Correct the inherited Arabic and Catalan translations for Show _Help Files.
+
+2026-09-04 Rox-Filer2 2.12.2-81
+
+- Move the Modern tab strip out of the full window width: it now belongs only to the right content pane, so the left sidebar reaches the top below the toolbar as in the approved reference.
+- Keep the Modern sidebar as a full-height navigation column while the file view and tabs occupy the right pane.
+- Preserve the 2.12.2-80 uniform sidebar styling, compact tabs, SMB access, Classic/Modern chooser, CLI switches and fixed user-controlled geometry behaviour.
+
+
+2026-09-04 Rox-Filer2 2.12.2-79
+
+- Rebuild Modern to match the approved reference layout instead of the temporary filesystem-tree design.
+- Modern sidebar is now exactly Places, Devices and Network; remove the embedded filesystem tree and sidebar bookmark block.
+- Add a permanent Browse Network row under Network using the existing SMB connector.
+- Give Modern navigation labelled Back, Forward, Up, Home and Reload controls plus the existing location/search controls.
+- Restore the Help menu in Modern.
+- Modern tabs now show each opened folder's own name and icon, keep the full path in the tooltip, and update in place on navigation without closing the tab.
+- Make the tab strip wider and reference-like with a dedicated close button and trailing New Tab button.
+- Use a folder-name Modern window title, keep the 800x640 first geometry and preserve user-controlled resizing.
+- Replace Modern's bottom About link with a compact icon-size slider and view switcher while leaving Classic unchanged.
+- Keep the visual Classic/Modern chooser, --classic/--modern launch overrides and Classic Network toolbar button from 2.12.2-78.
+
+2026-09-04 Rox-Filer2 2.12.2-78
+
+- Replace the broken Interface combo with two visible Classic ROX / Modern preview cards using real screenshots.
+- Add --classic and --modern temporary launch modes; they never overwrite the saved Interface choice.
+- Document the new interface switches in rox --help and the rox(1) manual page.
+- Restore/finalize Modern at 800x640 on first use and preserve the exact user-resized geometry across navigation and tabs.
+- Keep the lazy filesystem tree, visible Modern SMB access and path-aware tab labels from 2.12.2-76.
+- Keep the permanent Classic Network toolbar button beside Partitions, reusing the existing SMB connector.
+
+2026-09-04 Rox-Filer2 2.12.2-77
+
+- Add a permanent Network button to the Classic toolbar beside Partitions.
+- Reuse the existing SMB connector; no second network backend is introduced.
+- Intermediate test used a larger 1100x700 Modern geometry; 2.12.2-78 restores the requested 800x640 user-controlled behaviour.
+
+2026-09-04 Rox-Filer2 2.12.2-76
+
+- Modern starts at 800x640 on the first 2.12.2-76 launch, resetting pre-76 geometry once; after that the exact user-selected size is persisted.
+- Once the user resizes a Modern window, directory changes, tab changes, refreshes and per-directory settings no longer resize or move it.
+- Add a real lazy filesystem directory tree to the Modern sidebar.
+- Expose Connect to SMB Share directly in Modern Places and in the Go menu.
+- Modern tab labels now show the actual location (~/... or absolute path) instead of generic Home/basename-only labels.
+- Keep Classic geometry and file-operation behaviour unchanged.
+
+2026-09-04 Rox-Filer2 2.12.2-75
+
+- Keep the real packaged AppDir at /usr/lib/rox-filer2.
+- Migrate stale /usr/local/apps/Rox-Filer and ROX-Filer directories to compatibility symlinks during Debian installation.
+- Give Modern a 960x620 default when its saved geometry is missing or still Classic-sized.
+- Remove the Modern Help menu; the existing bottom About link remains the single information action.
+- Drive, SMB and filesystem backend logic is unchanged from 2.12.2-74.
+
+2026-09-04 Rox-Filer2 2.12.2-74
+
+- Restore the historical runtime AppDir at /usr/local/apps/Rox-Filer.
+- Restore /usr/local/apps/ROX-Filer as a compatibility symlink.
+- Restore /usr/local/bin/roxfiler as the automatic backend selector and the
+  traditional /usr/bin launcher links.
+- No filer, drive, SMB, Classic or Modern runtime logic changed.
+
+2.12.2-73 (2026-09-03)
+- Fix lsblk -P parser field-boundary matching (TYPE no longer aliases FSTYPE).
+- Restore parent disk metadata inheritance and direct RM/USB hardware removable signals.
+- Keep Eject safety independent from fuzzy removable labels.
+
+2.12.2-72 (2026-09-03)
+------------------------
+- Separate broad removable-media UI heuristics from hardware-safe Eject eligibility.
+- Cache each drive's physical parent during enumeration and never run a second lsblk from Eject.
+- Open optical trays with eject first; power off only hardware-removable devices.
+
+2.12.2-71 (2026-09-03)
+------------------------
+- Centralize shared-drive rescans in async mount/unmount/eject completion.
+- Remove unused synchronous public drive action wrappers.
+- Offer safe Eject for removable USB media as well as optical drives.
+
+2.12.2-70 (2026-09-03)
+------------------------
+- Bound waits for the legacy child-reaper mutex so drive scans cannot pin a GTask worker indefinitely.
+- Treat timeout and busy helper failures as infrastructure errors and preserve the last valid drive snapshot.
+- Use a five-second drive scan timeout and a 90-second ceiling for mount, unmount and eject helpers.
+- Run unmount and eject asynchronously in Classic, Modern and Desktop, matching the existing async mount path.
+- Remove the unused rox_drive_open_in_filer API.
+
+2.12.2-69 (2026-09-03)
+------------------------
+- Lower the shared drive helper timeout from eight seconds to three seconds.
+- Run local drive mount/udisks waits in a GTask worker instead of the GTK main thread.
+- Keep Classic ROX, Modern UI and Desktop on the same shared drive backend.
+
+2.12.2-68 (2026-09-03)
+------------------------
+- Add a hard timeout around drive helper commands used by the shared monitor.
+- Keep the previous valid drive snapshot when a scan times out or fails.
+- Do not block GTK behind the legacy SIGCHLD reaper while a worker waits.
+- Remove the obsolete inaccessible flag from RoxDriveInfo.
+- Avoid the duplicate ROX Desktop startup scan.
+
+2.12.2-67 (2026-09-02)
+
+- Fix the drives monitor include so both Autotools and Meson builds compile.
+- Marshal drive refresh requests from SMB workers back to the GTK main context and coalesce bursts.
+- Make the Classic Partitions popover a live subscriber alongside Modern UI and ROX Desktop.
+- Run the 8-second fallback poll only while at least one live subscriber exists.
+- Snapshot subscribers before callbacks so widget rebuilds cannot mutate the active iteration.
+- Keep periodic drive scans local: discover CIFS/FUSE bridges from /proc/self/mounts without access(), stat() or directory traversal of remote filesystems.
+
+2.12.2-66 (2026-09-02)
+
+- Add one global drives monitor for scan workers, GVolumeMonitor events and the periodic fallback poll.
+- Make Classic ROX, Modern UI and ROX Desktop consume the same drive snapshot instead of running independent scans.
+- Keep the last valid snapshot when a transient drive scan fails.
+- Keep drive discovery independent of the X11/XLibre and Wayland desktop backends.
+
+2.12.2-65 (2026-09-02)
+
+- Keep existing Modern Devices rows visible while the shared scan refreshes.
+- Stop ordinary directory navigation from re-enumerating drives.
+- Guard stale network rows after resolving their current mountpoint so they can never fall through to local mount/udisks paths.
+
+2.12.2-64 (2026-09-02)
+
+- Share one Modern Devices scan across all filer windows instead of consuming one GTask worker per window.
+- Check CIFS/SMB3 mount presence through the local mount table without remote stat/realpath calls.
+- Remove the unused exported raw mountpoint resolver and explicitly block network drives from local mount paths.
+- Keep the Modern File System row and scanning indicator visible on every refresh, including retry scans.
+- Add a translated stale-network diagnostic when a CIFS share was unmounted externally.
+
+2.12.2-63 (2026-09-02)
+
+- Never resolve network/FUSE device paths with realpath from GTK drive callbacks; use the mountpoint already captured by the drive scan.
+- Use getmntent_r() for Linux /proc/self/mounts and fstab iteration that can now run concurrently.
+- Make ShowSystemPartitions initialization one-time/thread-safe and access the value atomically.
+- Keep Modern Devices useful during a slow async scan by showing File System immediately with a spinner.
+- Keep KIO-FUSE discovery best-effort; global drive-scan pooling remains a separate follow-up refactor.
+
+2.12.2-62 (2026-09-02)
+
+- Move Modern Devices discovery off the GTK main loop so slow or stale network mounts cannot freeze the interface.
+- Reuse one managed-SMB mountpoint policy for cleanup safety.
+- Add translated diagnostics for foreign-managed and inaccessible network resources.
+- Respect inaccessible network mounts consistently and avoid remote stat() calls from GTK device callbacks.
+- Keep KIO-FUSE discovery as best-effort compatibility only.
+
+Rox-Filer2 2.12.2-61 (2026-09-02)
+
+- Run the libsmbclient diagnostic probe only after mount.cifs fails, avoiding an extra SMB session on successful connections.
+- Fix the libsmbclient share-entry test and prevent Connect from racing an in-flight share listing.
+- Keep only the actually-used Last connection metadata and reject the mount.cifs cred= credentials alias in advanced options.
+- Discover SMB shares exposed through GVfs, kio-fuse and smbnetfs as foreign POSIX paths.
+- Mark foreign network mounts explicitly so ROX can open them but never unmount or clean up another manager's mount.
+
+Rox-Filer2 2.12.2-60 (2026-09-02)
+
+- Make libsmbclient preflight advisory rather than a veto before mount.cifs.
+- Add asynchronous server share listing through libsmbclient.
+- Remember server/share/user/domain in smb.ini without ever storing passwords.
+- Stop creating persistent bookmarks to temporary SMB mount points.
+- Register successful ROX-created SMB paths with mount_user_mount().
+- Serialize mount attempts to prevent stacked duplicate mounts.
+- Add an optional advanced mount-options field for old NAS/protocol tuning.
+- Raise the declared GLib/GIO minimum to 2.70.
+
+Rox-Filer2 2.12.2-59 (2026-09-02)
+
+- Serialize libsmbclient preflights with an internal mutex instead of the non-exported smbc_thread_posix symbol.
+- Restrict SMB mount-directory cleanup to paths owned by ROX-Filer2; never remove /mnt or foreign CIFS parents.
+- Move orphan SMB unmount cleanup off the GTK main thread when a connection dialog is destroyed.
+
+Rox-Filer2 2.12.2-58 (2026-09-02)
+- Route every SMB mount/unmount synchronous child wait through rox_spawn_sync().
+- Track dialog destruction explicitly so async completion never touches freed GTK children.
+- Initialize libsmbclient POSIX thread support once before creating SMB contexts.
+- Scrub job passwords before freeing them and clean failed share/server mount directories.
+
+Rox-Filer2 2.12.2-57 (2026-09-02)
+- Fix the public libsmbclient SMBCCTX directory API calls used by SMB preflight.
+- Move SMB preflight and mount.cifs execution off the GTK main thread.
+- Locate mount.cifs/umount in /sbin and /usr/sbin when they are absent from PATH.
+- Try direct non-root mount first, then passwordless sudo when configured.
+- Avoid stacking a second mount on an already-mounted SMB share.
+- Show mounted CIFS/SMB3 shares in the Partitions UI with the network-drive icon.
+- Allow those network mounts to be unmounted and clean their mount directories.
+- Preserve smb.conf workgroup when Domain is empty and omit empty domain credentials.
+- Handle partial credential writes and stop forcing noserverino.
+
+Rox-Filer2 2.12.2-56 (2026-09-02)
+- Add an experimental SMB connection dialog under the Window menu.
+- Mount SMB shares locally with mount.cifs and open them through filer_opendir().
+- Keep GVfs out of the architecture and leave the POSIX filer core unchanged.
+- Use optional libsmbclient only to validate shares before mounting.
+- Never store SMB passwords in Choices or bookmark history.
+- Add successful SMB mount points to ROX bookmarks.
+- Translate the new SMB UI in ar, de, es, fr, ca, it, pt, hu, ja, ru and zh.
+
+Rox-Filer2 2.12.2-55 (2026-09-02)
+- ROX Desktop: Home is now a real directory drop target.
+- Trash DnD processes every dropped file and reports all failures together.
+- Trash DnD advertises MOVE only when the drag source supports it.
+- Added the dedicated translated error message "Unable to move to Trash".
+- Added German to the complete maintained runtime catalogue set.
+- Added braces around the all_on_desktop DnD loop guard.
+
+Rox-Filer2 2.12.2-53 (2026-09-01)
+
+- Avoid duplicated size text for drives whose label is synthesized as "Volume SIZE".
+- Make the ROX Desktop Trash icon a real drop target using the existing trash backend.
+- Highlight folder and Trash icons while they are active DnD targets.
+- Cache desktop directory type so drag-motion does not perform synchronous file-type I/O.
+- Remove redundant DnD destination work while preserving Copy / Move / Link behavior.
+
+Rox-Filer2 2.12.2-52 (2026-09-01)
+
+- Desktop folder icons are now real DnD destinations.
+- Dropping onto a normal folder icon uses that folder as drop_dest_path and
+  continues through the existing ROX Copy / Move / Link backend.
+- Dropping on empty desktop space still targets ~/Desktop.
+- Files already in ~/Desktop are repositioned only when dropped on the desktop
+  background; dropping them onto a folder moves/copies/links into that folder.
+
+Rox-Filer2 2.12.2-51 (2026-09-01)
+
+- Packaging-only follow-up to 2.12.2-50.
+- Wrap the Debian changelog entry to satisfy lintian line-length checks.
+- No file-manager runtime behavior changed in this release.
+
+Rox-Filer2 2.12.2-50 (2026-09-01)
+
+- Fixed ROX Desktop DnD so only the ROX DnD backend completes each drop.
+- Fixed the Modern sidebar being hidden/empty on a fresh visible startup.
+- Device rows now prioritize the volume name; mount state is available as a tooltip.
+
+Rox-Filer2 2.12.2-49 (2026-09-01)
+
+- ROX Desktop drops now reuse the normal Copy / Move / Link DnD backend.
+- Fixed Edit Bookmarks deleting rows below the selection.
+- Restored requested sort mode/order in icon and list views.
+- Restored native GtkTreeView wheel/smooth scrolling in List view.
+- Added a persistent, warned Show boot/system partitions option; system partitions stay hidden by default.
+- Reduced rubber-band selection redraws to the affected desktop rectangles.
+- Added complete translations for the new drive safety UI in all maintained runtime languages.
+
+Rox-Filer2 2.12.2-48 (2026-09-01)
+
+- Small Modern UI corrective release; no backend or Classic ROX behaviour changed.
+- Showing the Modern sidebar again now reveals the complete Places, Bookmarks and Devices hierarchy instead of an empty strip.
+- Device rows explicitly expand to the sidebar width so Volume labels use the available horizontal space before ellipsizing.
+- New Modern windows put initial keyboard focus on the file view, so the path field is not preselected unless Ctrl+L is requested.
+- The release gate from 2.12.2-47 remains mandatory and unchanged.
+
+Rox-Filer2 2.12.2-47 (2026-09-01)
+
+- Corrective packaging-only release; no file-manager runtime feature changed.
+- Replaced the raw GPL copy installed as Debian copyright with a DEP-5 file.
+- Added a valid Debian-format changelog for the binary package.
+- Normalized Templates/python3.py to mode 0644 in the source tree.
+
+Rox-Filer2 2.12.2-46 (2026-09-01)
+
+- Final release-engineering correction pass; no new user-facing feature.
+- Trash restore status now uses real ngettext plural handling and the PO extractor declares ngettext:1,2.
+- Removed the stale duplicate Trash plural entry and normalized it as C printf format data.
+- Debian packages now ship copyright and compressed changelog documentation.
+- Debian package binaries are stripped consistently before dependency analysis and packaging.
+- The Python template is shipped as non-executable data, so it does not create a runtime Python dependency.
+- Added manual pages for all installed Rox-Filer2 command names and rox-find.
+- Lintian is now a mandatory release-gate dependency instead of an optional machine-dependent check.
+- Release publication still requires ./release-gate.sh to end with Release gate: PASS.
+
+Rox-Filer2 2.12.2-45 (2026-09-01)
+
+- Corrective release only; no new user-facing feature.
+- Fixed unsafe gettext c-format translations, including Copy of %s / Copy(%d) of %s, and corrected additional placeholder mismatches in maintained catalogues.
+- Added check-po-formats.py and made the release/package gates reject c-format placeholder mismatches before generating runtime catalogues.
+- build-package.sh now validates every PO before replacing ROX-Filer/Messages.
+- Added HAVE_MMAP to both Meson and autoconf config.h templates so the existing mmap probes actually reach xdgmimecache.c.
+- Regenerated the shipped autoconf configure script after configure.in changes.
+- AppRun no longer waits for stdin after a --compile-only failure or when stdin is not a TTY.
+- Wayland datagram control now keeps the control socket on empty datagrams, EINTR, EAGAIN and EWOULDBLOCK while still removing the watch on persistent socket errors.
+- Initialized warning-prone state in dir.c and gui_support.c instead of relying on compiler flow inference.
+- Bundled runtime .mo files were regenerated from the corrected maintained PO catalogues.
+- Full native publication still requires ./release-gate.sh to report PASS on the release build machine.
+
+Rox-Filer2 2.12.2-42 (2026-09-01)
+
+- Modern session persistence: remembers open tabs, the active tab, window size, maximized state, sidebar visibility and sidebar width.
+- The first Modern window restores the previous Modern session; additional windows still open normally at the requested path.
+- The Modern sidebar is now resizable with a GtkPaned splitter and its width is saved.
+- Added View -> Show Sidebar and F9 to show/hide the Modern sidebar.
+- Session state is stored separately in ~/.config/rox.sourceforge.net/ROX-Filer/modern-session.ini so Classic ROX preferences are not changed.
+- The existing ROX directory view remains the right-hand content widget; no file, MIME, mount, Trash, Desktop or operation backend was duplicated.
+- Classic ROX remains unchanged.
+
+Rox-Filer2 2.12.2-41 (2026-09-01)
+
+- Modern mode: added Drag & Drop directly onto tabs using the existing ROX DnD backend.
+- Hovering a dragged item over another tab activates that tab after a short delay, allowing continued navigation/drop workflows without opening another window.
+- Dropping files directly on a tab uses that tab directory as the normal ROX drop destination; Copy/Move/Link semantics remain handled by dnd.c.
+- Added a Bookmarks section to the Modern sidebar backed by the same Bookmarks.xml used by Classic ROX.
+- Existing bookmarks open through filer_change_to; no second bookmark store was created.
+- Directories can be dragged onto the Modern Bookmarks section using ROX's existing drop_dest_bookmark path.
+- Right-click on the Modern Bookmarks section provides Add New Bookmark and Edit Bookmarks, both using the existing ROX bookmark functions.
+- Classic ROX layout and bookmark menu remain unchanged.
+
+Rox-Filer2 2.12.2-39 (2026-09-01)
+======================================
+
+- Phase 5 of the optional Modern interface: added the first basic tab bar.
+- Modern windows start with one tab representing the current directory and provide a + button for additional tabs.
+- Each basic tab stores its own directory path; selecting a tab navigates the existing Rox-Filer2 FilerWindow through filer_change_to rather than creating a second file-management backend.
+- The active tab label follows the real directory name, with Home and File System handled explicitly.
+- Added New Tab and Close Tab to the Modern File menu.
+- Added Ctrl+T for a new tab and Ctrl+W to close the current tab.
+- Closing the last tab closes the Modern filer window; closing another active tab selects the nearest remaining tab.
+- Navigation performed with Back, Forward, Up, Home, Places, Devices or the path field updates the active tab path automatically.
+- This first tab phase intentionally shares the current FilerWindow view/history. Independent per-tab history, view/scroll state, middle-click folder opening and advanced tab navigation are reserved for 2.12.2-41.
+- Classic ROX is unchanged and receives no tab bar.
+- Added New Tab and Close Tab translations to all 13 actively maintained locales.
+
+Rox-Filer2 2.12.2-38 (2026-09-01)
+======================================
+
+- Phase 4 of the optional Modern interface: added Devices below Places.
+- Devices is a view of the existing Rox-Filer2 drives.c model; no alternate partition or mount backend was added.
+- Added File System for direct access to /.
+- Physical disks, partitions, USB media, SD/MMC and optical media use the same detection and GTK icon resolver as the traditional ROX Partitions UI and ROX Desktop.
+- Left click opens a mounted drive or mounts it through the existing ROX backend and then opens it in the current filer.
+- Right click provides Open, Mount and Unmount; optical media also expose Eject, all through the existing drive backend.
+- Device mount state is refreshed after navigation and drive actions.
+- Network resources are intentionally excluded from this phase.
+- Classic ROX layout and partition controls remain unchanged.
+- Added Devices and File System translations to all 13 actively maintained locales.
+
+Rox-Filer2 2.12.2-37 (2026-09-01)
+======================================
+
+- Phase 3 of the optional Modern interface: added the first real Places sidebar.
+- The sidebar is a visual layer over the existing Rox-Filer2 backend; it does not introduce a second file manager or alternate file-operation logic.
+- Home uses the existing Rox-Filer2 home directory.
+- Desktop uses the exact directory selected by the ROX Desktop backend rather than a separate XDG assumption.
+- Trash uses the existing Rox-Filer2/Freedesktop Trash backend and standard trash directory.
+- Documents, Downloads, Music, Pictures, Videos, Templates and Public come from GLib/XDG user directories. Their visible labels use the real configured folder basename, so translated or customized user-directory names are respected.
+- Clicking a Places item navigates the current Modern filer through the normal filer_change_to path.
+- The currently open Place is selected automatically when its exact path is active.
+- Classic ROX keeps its existing layout and behaviour; the new sidebar is created only for Modern windows.
+- Devices, partitions and Network are intentionally left for the next phase so they can reuse the existing ROX drive/mount code without duplication.
+- Added the Places section label to all 13 actively maintained translations.
+
+Rox-Filer2 2.12.2-36
+
+- Phase 2 of the optional Modern interface.
+- Added a real Modern window shell selected by the persistent Interface style option.
+- Modern now adds a GTK3 menu bar, Back/Forward/Up/Home/Refresh navigation row, editable path field and Search button around the existing Rox-Filer2 directory view.
+- The bottom status information continues to use the existing Rox-Filer2 item/selection counter.
+- Navigation buttons use the same per-window history and filer_change_to backend as Classic ROX.
+- Search uses the existing rox-find integration; Options and bookmarks use the existing Rox-Filer2 code.
+- Classic ROX keeps its original configurable toolbar and layout. Modern toolbar option changes are isolated so they cannot inject the Classic toolbar into a Modern window.
+- No new partition, mount, MIME, Trash, Desktop or file-operation backend was introduced.
+- Added the new Modern shell source as modern_ui.c / modern_ui.h and added the single new menu label to the maintained translations.
+- Tabs, Places/Devices sidebar and session restoration remain for later phases.
+
+Rox-Filer2 2.12.2-35 (2026-09-01)
+======================================
+
+- Added the first stage of the selectable filer interface architecture.
+- Added a persistent Interface style preference with two choices: Classic ROX
+  and Modern. Classic ROX remains the default for existing and new profiles.
+- The selected interface is stored in the normal Rox-Filer2 user Options file,
+  so the choice is restored automatically on later starts.
+- Added a small shared interface-style module that exposes the selected mode to
+  future window code without duplicating file-manager backends.
+- No classic filer, mount, MIME, Trash, Desktop, partition or file-operation
+  logic was replaced. The Modern window will reuse those existing Rox-Filer2
+  backends in later stages.
+- Stage 1 intentionally keeps the current classic filer renderer for both
+  choices until the new Modern window container is introduced in the next
+  stage; this allows the preference and persistence layer to land without
+  risking regressions in the classic ROX interface.
+- Added translations for the new interface selector and explanatory text in
+  all 13 actively maintained locales and regenerated their .mo catalogues.
+
+Rox-Filer2 2.12.2-34 (2026-08-28)
+======================================
+
+- Integrated the new Rox-Filer2 artwork as the official application icon set.
+- Installed the supplied hicolor icons at 16, 22, 24, 32, 48, 64, 96, 128,
+  192 and 256 pixels plus the scalable SVG.
+- ROX AppDir `.DirIcon` now uses the new transparent 256x256 artwork.
+- Legacy `ROX-Filer.svg` and `Rox-Filer2.svg` pixmap fallbacks now use the
+  same new scalable artwork, avoiding the old icon in lightweight setups.
+- Packaging explicitly refreshes every application-icon fallback from the
+  official hicolor set, so Debian/Puppy, portable and Arch packages stay
+  visually consistent.
+- No user-visible strings were added.
+
+Rox-Filer2 2.12.2-33 (2026-08-28)
+======================================
+
+- Packaging: `build-package.sh` now detects Arch Linux or an available
+  `makepkg` and automatically creates a native `.pkg.tar.zst` package in
+  addition to the Debian package and portable archive.
+- Arch packaging reuses the exact already-built portable runtime tree instead
+  of recompiling, keeping Debian/Puppy and Arch binaries identical.
+- Added `--arch-package` and `--no-arch-package` switches for explicit control.
+- Native Arch package metadata declares the direct GTK3/GLib/libxml2/X11
+  runtime dependencies, optional gtk-layer-shell Wayland support, and versioned
+  Rox-Filer provides/conflicts compatibility.
+- The Arch package includes the bundled Puppy MIME icons directly. Icon and
+  desktop caches are left to pacman hooks, following current Arch packaging
+  guidance. `!strip` keeps the packaged binaries identical to the portable tree.
+- No new user-visible strings were introduced.
+
+Rox-Filer2 2.12.2-32 (2026-08-28)
+======================================
+
+- Added `--desktop-drive-icon-layout` for scripts and launchers, opening the
+  same native Arrange Drive Icons dialog used by the desktop menu.
+- Added `--desktop-drive_icon_layout` as a compatibility alias matching the
+  name suggested for Puppy scripts.
+- Applying drive-layout settings from the standalone command now refreshes the
+  running ROX Desktop, and desktop refresh reloads saved desktop preferences.
+- Wayland cursor handling now restores an explicit default pointer instead of
+  a NULL cursor when directory scanning or target-selection mode finishes. X11
+  and XLibre keep the historical inherited-cursor behaviour.
+- Corrected the Meson project version, which was still advertising 2.12.2-30
+  in the 2.12.2-31 source tree.
+
+Rox-Filer2 2.12.2-31 (2026-08-28)
+======================================
+
+- Fixed direct X11 launch leaving background ROX-Filer2 processes with no
+  visible window.
+- Removed the historical post-gtk_init() daemonising fork. Rox-Filer2 now
+  remains a normal foreground GTK process whenever it services a request
+  itself; requests can still be forwarded to an already running instance
+  through the existing ROX remote/IPC path.
+- Meson remains the recommended build system introduced in 2.12.2-30.
+
+Rox-Filer2 2.12.2-30 (2026-08-22)
+======================================
+
+- Added a native Meson build as the recommended cross-distribution build path.
+  A normal source checkout can now be configured with `meson setup build` and
+  compiled with `meson compile -C build`, without editing AppRun or Makefiles.
+- Meson builds the main ROX-Filer2 executable and the `rox-find` companion with
+  the same declared GTK3, GIO, libxml2, SM/ICE and X11 dependencies.
+- Added compatibility compiler flags for the historical ROX C code when the
+  compiler supports them (`-fcommon`, pointer-sign handling and non-fatal
+  incompatible-pointer warnings).
+- The Meson-generated config header performs the feature/header checks formerly
+  provided only by autoconf.
+- The Meson-built executable recognizes when it is running directly from the
+  build tree and loads its AppDir resources from the source tree. A packaged
+  binary continues to resolve resources relative to its installed AppDir.
+- `build-package.sh` now prefers Meson/Ninja and packages the exact Meson-built
+  ROX-Filer2 and rox-find binaries. `--legacy-build` keeps the historical
+  AppRun/autoconf path available for compatibility.
+- The existing dpkg-deb control-directory permission fix remains preserved.
+- No new user-visible GUI strings were introduced; existing translations remain
+  valid.
+
+Rox-Filer2 2.12.2-29 (2026-08-21)
+======================================
+
+- Fixed Debian package generation when the source tree is extracted from a
+  directory carrying the setgid bit. `dpkg-deb` rejected the generated
+  `DEBIAN` control directory with mode 2755.
+- The packaging script now explicitly normalizes the generated package and
+  `DEBIAN` directory permissions to 0755 before invoking `dpkg-deb`.
+- Source directory permissions are normalized so packaged trees do not inherit
+  accidental setgid bits from the build environment.
+- No user-visible strings changed; maintained translations remain valid.
+
+Rox-Filer2 2.12.2-28 (2026-08-21)
+======================================
+
+- Fixed an X11/GTK3 startup/runtime critical reported on Arch Linux.
+- Removed eight obsolete `show_selection_state` property assignments from
+  `view_details.c`. The GTK3 details view now uses the standard
+  `GtkCellRendererText` selection handling without trying to set a property
+  that belonged to the historical custom renderer.
+- No user-visible strings changed; maintained translations remain complete.
+
+Rox-Filer2 2.12.2-27 (2026-08-20)
+======================================
+
+- Completed the translation pass for the newest Desktop Preferences controls.
+  The Browse button/file chooser label is now present in the translation
+  template and translated in all 13 actively maintained locales.
+- Localized the command-line help section headings: Launchers, Desktop
+  commands and Diagnostics (disabled by default).
+- Added the two previously missed backend help descriptions (force the X11
+  desktop backend / force Wayland Layer Shell) to all maintained catalogues.
+- Added the remaining new Desktop GUI strings to the maintained translation
+  catalogues, including Desktop icons/settings markup and the startup error.
+- Regenerated the 13 maintained ROX-Filer.mo catalogues and synchronized
+  translation/version metadata to 2.12.2-27.
+
+Rox-Filer2 2.12.2-26 (2026-08-20)
+======================================
+
+- Added Paste to the native desktop background context menu. Files or folders
+  copied/cut in a ROX-Filer window can now be pasted directly into ~/Desktop.
+- Added visual Cut feedback: icons selected with Cut are drawn at 45% opacity
+  until they are pasted, copied over, or the clipboard ownership changes. The
+  effect works in icon views, details view and for normal desktop file icons.
+- Centralized ROX clipboard state so filer windows and the desktop stay in sync
+  when Cut/Copy/Paste changes the pending operation.
+- Added the new Rox-Filer2 application icon set to the source and package in
+  hicolor sizes 16, 22, 24, 32, 48, 64, 96, 128, 192 and 256 plus scalable SVG.
+- The main .desktop launcher now uses Icon=rox-filer2, allowing GTK/icon themes
+  to choose the correct resolution automatically.
+- Updated the ROX application .DirIcon/About fallback to the new 256x256 icon,
+  while installed dialogs prefer the hicolor rox-filer2 icon by name.
+- No new translatable labels were required: Paste already exists in the ROX
+  translation catalogue. Translation metadata was synchronized to 2.12.2-26.
+
+Rox-Filer2 2.12.2-25 (2026-08-20)
+======================================
+
+- Expanded ROX Desktop Preferences with a dedicated Desktop icons page so the
+  four built-in objects (Home, Browser, Console and Trash) can be edited from
+  the same desktop settings window.
+- Each built-in desktop object now has visibility, icon preview, Choose Icon,
+  Reset, command entry and Browse controls. Command Browse starts in /usr/bin;
+  icon Browse starts in /usr/share/pixmaps.
+- Added optional per-icon command overrides stored in desktop.conf as
+  HomeCommand, BrowserCommand, ConsoleCommand and TrashCommand. Leaving a
+  command empty preserves the original safe action/fallback.
+- Improved Copy/Move/Delete progress windows with a lightweight native GTK3
+  animation: a generic document moves from a source folder toward the
+  destination folder, or toward the delete icon for permanent deletion.
+- The operation dialog now displays the current file, source, destination,
+  real percentage and an estimated remaining time when progress is available.
+- rsync operations now report progress/current filenames to the GTK dialog
+  using rsync progress2/output-format instead of hiding all transfer progress.
+- No GIFs or bundled animation artwork were added; all operation icons come
+  from the active GTK icon theme.
+- Added translations for the new Desktop icons/progress labels in all 13
+  actively maintained locales.
+
+Rox-Filer2 2.12.2-24 (2026-08-20)
+======================================
+
+- Added a fixed Settings/Options button at the far right of the filer toolbar,
+  after Trash, for quick access to the normal ROX-Filer settings.
+- Added `ROX-Filer --config-rox` so the same normal Options window can be
+  launched directly from a terminal, script or .desktop launcher.
+- Added `ROX-Filer --desktop-preferences`, requested by peebee, to open the
+  native Desktop Preferences dialog directly from scripts or launchers.
+- Simplified Copy/Move/Delete-style operation dialogs to a single animation:
+  the GTK3 progress bar. The previous GtkSpinner was removed.
+- Added a static themed `text-x-generic` document icon directly above the
+  progress bar. The icon is not animated and no GIF/custom animation is used.
+- Reused existing translated ROX labels (`Options`, `Options...`,
+  `ROX Desktop Preferences`), so no new user-visible translation strings were
+  required for the 13 actively maintained locales.
+
+Rox-Filer2 2.12.2-23 (2026-08-19)
+======================================
+
+- Added per-icon customization for the four built-in desktop items: Home,
+  Browser, Console and Trash.
+- Desktop Preferences now shows the current icon for each built-in item with
+  Choose Icon and Reset controls.
+- Custom icon files are stored in desktop.conf and applied immediately without
+  changing the command or visibility setting for the desktop item.
+- Reset restores the original themed icon; Trash also regains its automatic
+  empty/full system-theme icon behavior after reset.
+- Reused existing translated Choose Icon/Reset/File/Image strings and completed
+  Browser/Console labels for all 13 actively maintained locales.
+
+Rox-Filer2 2.12.2-22 (2026-08-19)
+======================================
+
+- Fixed user MIME association updates so adding or changing an Open With
+  command no longer regenerates or truncates ~/.config/mimeapps.list.
+- New associations now preserve all unrelated MIME entries and sections.
+- The selected application is inserted only for the requested MIME type in
+  [Default Applications] and/or [Added Associations].
+- A matching entry is removed only from that MIME type in
+  [Removed Associations], leaving all other removals untouched.
+- Custom ROX applications no longer call the GIO association mutators that
+  could rewrite mimeapps.list on Puppy; ROX now performs a controlled update.
+- mimeapps.list is written through a temporary file in the same directory and
+  atomically renamed into place, preserving the existing file mode.
+- If an existing mimeapps.list cannot be parsed, ROX refuses to overwrite it.
+
+Rox-Filer2 2.12.2-20 (2026-08-18)
+------------------------------------
+
+- Replaced every GtkComboBox used by the native desktop GUIs with a shared
+  Wayland-safe dropdown based on GtkMenuButton + GtkPopover.
+- The anchored dropdown is now used by Desktop Preferences (desktop icon size,
+  drive icon size, drive position, drive orientation and one/double click),
+  Drive Icon Layout (orientation and horizontal/vertical position), Desktop
+  Background (wallpaper style), and Desktop Programs (icon size).
+- All values and saved configuration keys remain unchanged; only the popup
+  widget was replaced, so X11 behavior is preserved while Wayland no longer
+  places these menus in detached windows away from their controls.
+- No new user-visible strings were added; the existing translations remain
+  valid.
+
+Rox-Filer2 2.12.2-19 (2026-08-18)
+------------------------------------
+
+- Moved the existing item/hidden/selection counter out of the toolbar and into
+  a compact bottom status row, on the opposite side from the About link.
+- The status text uses the same small 0.85 text scale as About and updates
+  dynamically when directories, hidden items or selections change.
+- The existing toolbar_show_info option still controls whether the status text
+  is shown, but the information can now remain available even when the toolbar
+  itself is hidden.
+- Reused the existing ROX strings for item/items, hidden and selected counts,
+  so no new user-visible translation strings were introduced. Completed the
+  remaining Arabic and Catalan status translations and rebuilt those catalogues.
+
+Rox-Filer2 2.12.2-18 (2026-08-15)
+------------------------------------
+
+- Made the native desktop New menu independent from the filer New/Templates
+  menu. The desktop now offers only Directory, File and Launcher.
+- Added a native GTK3 launcher editor that creates a .desktop file in ~/Desktop
+  with configurable Name, Command and Icon fields.
+- Added a command chooser that starts in /usr/bin and an icon chooser that
+  starts in /usr/share/pixmaps; both can browse anywhere in the filesystem.
+- Newly created launchers are made executable and are immediately picked up by
+  the existing Rox-Filer2 desktop launcher code.
+- Added the new Launcher label to all 13 actively maintained translations and
+  regenerated their GNU gettext .mo catalogues.
+
+Rox-Filer2 2.12.2-17 (2026-08-15)
+------------------------------------
+
+- Fixed the GTK3 Wayland activation popover callback: GtkMenuButton returns a
+  GtkPopover pointer, which is now handled with the correct type.
+- Removed two unused native-desktop helper functions left by the 2.12.2-15
+  selection/placement work, eliminating the corresponding compiler warnings.
+- No new user-visible strings were added; existing translations remain valid.
+
+Rox-Filer2 2.12.2-16 (2026-08-15)
+====================================
+- Fixed the Wayland single/double-click selector so the GtkPopover contents are
+  visible when the anchored menu button opens.
+- Fixed the desktop New/Templates submenu so its synthetic desktop target no
+  longer overwrites the global active filer window. New directory, blank-file
+  and template saveboxes now remember only a real filer window for autoselect.
+- Made X11 IPC recovery safe: if an existing valid ROX IPC owner does not reply,
+  the current request continues locally without deleting the owner's root
+  property or stealing primary-instance ownership.
+- Fixed a GdkWindow reference leak when an advertised IPC window fails its
+  self-property validation.
+- Desktop drag-and-drop now accepts sources that offer COPY as well as LINK,
+  while still creating a symbolic link in ~/Desktop and never moving the
+  original object.
+- Fixed a small template-menu path leak for duplicate template entries.
+- Updated current translation/template metadata to 2.12.2-16; no new
+  user-visible strings were added.
+
+Rox-Filer2 2.12.2-15 (2026-08-13)
+====================================
+- Added rubber-band selection to the native desktop. Dragging on empty desktop
+  space now selects multiple icons with the mouse; Ctrl/Shift extends the
+  existing selection. Selected icons can already be dragged together and are
+  now also handled together by the desktop file actions.
+- Expanded the desktop item context menu with Cut, Copy and Rename while
+  keeping Move to Trash multi-selection aware.
+- Added the same New/Templates submenu used by filer windows to the desktop
+  background context menu.
+- Added drag-and-drop from filer windows to the native desktop. Local files and
+  folders are pinned by creating symbolic links in ~/Desktop, preserving the
+  original object instead of moving or duplicating it.
+- Fixed a stale X11 IPC handle that could make `roxfiler` with no parameters
+  report that an existing Rox-Filer2 process was not responding. A stale owner
+  is now discarded and the request continues locally.
+- Replaced the Desktop Preferences single/double-click GtkComboBox popup with
+  an anchored GtkMenuButton + GtkPopover, fixing the detached/far-away popup
+  reported on Wayland.
+- Added translations for the new desktop drag-and-drop error messages to all
+  13 actively maintained Rox-Filer2 locales.
+
+Rox-Filer2 2.12.2-14 (2026-08-13)
+
+- Fixed the toolbar overflow menu for New. When the toolbar becomes too narrow,
+  the overflow entry now remains a real submenu ("New >") instead of becoming
+  a flat menu item.
+- The overflow New entry reuses create_menu_new(), so Directory, Blank file,
+  Customise Menu and templates are identical to the normal New menu.
+- The New icon keeps the fixed GTK menu-size slot introduced in 2.12.2-12, so
+  the plus icon stays aligned with Search, Trash and the other overflow items.
+- No GIF files were added; native GTK3 progress indicators from 2.12.2-13 are
+  preserved.
+
+Rox-Filer2 2.12.2-13 (2026-08-13)
+====================================
+- Removed the bundled operation GIF files. Copy, Move and Delete now use a
+  native GTK3 GtkSpinner plus GtkProgressBar. The bar pulses when progress is
+  unknown and switches to the real percentage when ROX reports one.
+- Operation dialogs keep the compact Details/Show Log behaviour and use only
+  existing gettext strings, so all 13 maintained Rox-Filer2 locales remain
+  covered without adding untranslated UI text.
+- Restored New as a real GTK3 menu/submenu button on the toolbar. The same +
+  opens the New menu, and its drop-down uses the same Directory, Blank file,
+  Customise Menu and Templates content as the context-menu New submenu.
+- The context-menu New entry remains an actual <Branch> submenu and keeps the
+  GTK_ICON_SIZE_MENU alignment fix from 2.12.2-12.
+- The source archive contains no .gif files; README now uses the existing PNG
+  desktop screenshot.
+
+Rox-Filer2 2.12.2-12 (2026-08-13)
+====================================
+- GTK3 menu alignment: the New submenu now uses the standard list-add icon.
+- Normalised themed menu icons to GTK_ICON_SIZE_MENU and vertically centred
+  menu content so New aligns with Search, Trash and the other menu rows.
+- No custom image assets were added.
+
+Rox-Filer2 2.12.2-11 (2026-08-13)
+-----------------------------------
+* Toolbar customisation: replaced the slow Up/Down controls with a numeric
+  Position field. Partitions remains fixed at position 1; assigning a new
+  number moves the selected button directly and renumbers the others.
+* Toolbar visibility remains unchanged: enabled buttons are shown and hidden
+  buttons keep their saved place in the order.
+* Browser and Console commands now read the last saved shared Options value at
+  launch time, so changes take effect immediately after pressing OK even when
+  Rox-Filer2 --desktop is a separate long-running process. No restart is
+  required.
+* Updated translations for the new toolbar, browser/console, video-thumbnail
+  and audio-preview interface strings.
+
+Rox-Filer2 2.12.2-10 (2026-08-13)
+
+- Toolbar options now keep the existing show/hide behaviour and add explicit
+  Up/Down controls so users can rearrange toolbar buttons live.
+- Partitions remains permanent and fixed in the first toolbar position; it is
+  shown as a fixed row in the customiser and cannot be hidden or moved.
+- Toolbar order is saved in the new `toolbar_order` option and restored across
+  sessions; unknown/new tools fall back safely to the built-in order.
+- The + button is now a normal single toolbar button. Clicking the + itself
+  opens the exact New menu anchored directly below it, with no split-arrow and
+  no separate popup GUI.
+- The + menu continues to share Directory, Blank file, Customise Menu and the
+  same user/bundled Templates entries as the context-menu New submenu.
+
+Rox-Filer2 2.12.2-9 (2026-08-13)
+
+- Toolbar: clicking the + (New) button now opens the complete New menu instead
+  of immediately creating a directory. It matches the context-menu New submenu.
+- Toolbar: the New drop-down uses the same ordering as the context menu:
+  Directory, Blank file, Customise Menu, then user/bundled templates.
+- Toolbar: Search now uses the standard GTK3 icon name `edit-find` through
+  `ROX_ICON_FIND`, so it follows the active GTK icon theme.
+
+Rox-Filer2 2.12.2-8 (2026-08-13)
+
+- Fixes video thumbnails not appearing: ffmpeg now writes a temporary frame,
+  then Rox-Filer2 saves it through its normal thumbnail writer so the cached
+  PNG contains the required Freedesktop Thumb::MTime/Size/URI metadata.
+- Automatically removes invalid metadata-less video thumbnails produced by
+  2.12.2-6/7 and regenerates them when needed.
+- Thumbnail cache purge no longer opens the old normal file-delete dialog.
+  It directly clears ~/.cache/thumbnails/normal (and legacy
+  ~/.thumbnails/normal when present), purges the in-memory cache and refreshes
+  filer windows.
+- Cache purge no longer creates an empty cache directory just to delete it.
+- Audio preview now follows Puppy's real run-as-spot wrapper directly: if
+  run-as-spot exists it is used; otherwise mpv is launched normally. The
+  wrapper itself handles root-versus-normal-user behaviour.
+
+Rox-Filer2 2.12.2-7 (2026-08-13)
+
+- Puppy-aware audio preview: when Rox-Filer2 is running as root on Puppy
+  (detected by /etc/DISTRO_SPECS or /etc/puppyversion), hover preview launches
+  `run-as-spot mpv ...`. If run-as-spot is missing, preview is skipped instead
+  of running mpv as root.
+- On non-Puppy systems, and when Puppy itself is already running ROX as a
+  non-root user, audio preview launches mpv normally.
+- Audio preview runs in its own process group, so leaving the file stops the
+  complete run-as-spot/su/mpv chain without touching unrelated mpv instances.
+- Keeps the same one-second hover delay and audio/* MIME support from 2.12.2-6.
+- Fixes the 2.12.2-6 build failure in filer.c by including debug_log.h for ROX_LOG_DEBUG.
+
+Rox-Filer2 2.12.2-6 (2026-08-13)
+
+- Added optional video thumbnails in Options > Thumbnails. When enabled,
+  Rox-Filer2 uses ffmpeg directly, first trying a frame at 10 seconds and
+  falling back to 1 second for short clips. No ffmpegthumbnailer dependency.
+- Added audio hover preview with mpv, enabled by default. Resting the pointer
+  on audio/* files for one second starts audio-only playback; moving away
+  stops only the mpv PID started by Rox-Filer2.
+- Kept Browser command visible in Options > Desktop > Browser and Console,
+  including support for %u and the defaultbrowser/x-www-browser/
+  gnome-www-browser/xdg-open fallback chain.
+
+Rox-Filer2 2.12.2-5 (2026-08-13)
+
+- Fixes the desktop browser build by exposing rox_open_browser() to desktop.c.
+- Moves Trash handling out of the forked action child; this avoids a GTK/GLib
+  GIO deadlock that could leave the Move to Trash operation hanging forever.
+- Fixes the signedness warning when checking whether a directory item is Home.
+- Adds one central browser launcher, rox_open_browser(), used by the built-in
+  desktop Browser icon.
+- Browser command is configurable from Options -> Desktop; %u is replaced by
+  the requested URL.
+- With no custom browser, tries defaultbrowser, x-www-browser and
+  gnome-www-browser with --new-tab, retries each wrapper without --new-tab if
+  it exits immediately with an error, and uses xdg-open only as the last
+  fallback.
+- Console/terminal selection is automatic when no command is configured:
+  defaultterminal, x-terminal-emulator, xterm, then urxvt.
+- The same terminal selection is shared by the desktop Console icon, Open
+  Terminal Here and Run in Terminal.
+- Browser and Console command fields now live together in Options -> Desktop,
+  beside the built-in desktop controls.
+
+Rox-Filer2 2.12.2-4 (2026-08-09)
+
+- X11/XLibre file context menus are now built from a fresh GtkMenu/GtkMenuItem
+  tree for every right-click instead of reusing a mutable menu for the whole
+  Rox-Filer2 session.
+- MIME/XDG and AppMenu entries belong only to that popup and are removed before
+  the complete transient context menu is destroyed.
+- Removes the manual PRELIGHT/SELECTED/ACTIVE/FOCUSED state-flag clearing
+  introduced during earlier diagnosis and lets GtkMenuShell manage normal menu
+  state again.
+- Desktop, wbar, toolbar, MIME cache and file-operation code are unchanged from
+  2.12.2-3.
+
+Rox-Filer2 2.12.2-3 (2026-08-09)
+
+- Environment refreshes are now geometry-only and preserve the existing
+  desktop widgets instead of rebuilding the complete icon layer.
+- Unrelated desktop.conf writes no longer reload an unchanged wallpaper or
+  restart wbar on X11/XLibre.
+- A real wallpaper path/style change still updates the wallpaper and wbar;
+  the follow-up environment refresh only recalculates desktop geometry.
+- Keeps the 2.12.2-2 desktop selection/hover/focus cleanup unchanged.
+
+Rox-Filer2 2.12.2-2 (2026-08-09)
+
+- X11/XLibre desktop activation now releases desktop selection, hover and
+  keyboard focus after opening an item, preventing stale GTK3 desktop state
+  from leaking into later filer popup-menu rendering.
+- No contextual-menu implementation changes in this build; this release is a
+  focused test/fix for the desktop-to-filer state transition.
+
+Rox-Filer2 2.12.2-1 (2026-08-09)
+
+- Consolidates the tested development work after the public 2.12-r82 release
+  into a new clean release version.
+- Keeps the GTK3 MIME icon RAM cache so system-theme MIME icons are not
+  repeatedly reloaded every few seconds.
+- Adds built-in Home, Browser, Console and Trash desktop icons, configurable
+  from Options -> Desktop and resolved from the active system icon theme.
+- Keeps Home first among built-in desktop icons when it is enabled.
+- Adds the compact text-under-icons toolbar, persistent filer icon size and
+  unified desktop hover feedback.
+- Uses a single item context menu, direct Bookmarks access and Add to
+  Bookmarks for directories.
+- Adds Restore / Restore Selected inside the Freedesktop Trash view and hides
+  Move to Trash while already browsing Trash.
+- Fast Copy, Move, Link, Trash and permanent-delete operations no longer flash
+  a progress window when they finish in under 500 ms.
+- X11/XLibre context menus use a real root GtkMenu and clear stale visual
+  selection state before popup.
+- The terminal emulator is configurable through Rox-Filer2 Options and is now
+  shared by Open Terminal Here, Run in Terminal and the desktop Console icon.
+  New configurations default to xterm.
+- X11/XLibre and native Wayland/Labwc desktop backends remain supported.
+
+Rox-Filer2 2.12-r82 (2026-08-08)
+
+- Fixed the invalid GtkTextTag `weight` vararg in the action dialog. Passing
+  the string "bold" to an integer GObject property produced random negative
+  values and GLib-GObject errors; it now uses PANGO_WEIGHT_BOLD.
+- Fixed the intermittent `g_spawn_sync(): ECHILD` warning during asynchronous
+  desktop drive scans by serializing synchronous child waits against ROX's
+  legacy SIGCHLD/waitpid(-1) reaper.
+- Removed Rox-Filer2's explicit unsetenv("APP_DIR") call. APP_DIR is retained
+  rather than modifying the process environment after GLib initialization.
+- Kept the r81 Wayland Copy/Move/Link chooser and Refresh Desktop grid
+  organization unchanged.
+
+Rox-Filer2 2.12-r81 (2026-08-08)
+
+- Wayland DND: preserve the Copy/Move/Link chooser for cross-process drags
+  when GTK reports no source widget but the source offered GDK_ACTION_ASK.
+- Refresh Desktop now reorders desktop file/trash icons onto the normal grid
+  and persists the cleaned positions, while keeping the drive area reserved.
+- Built directly from the user-provided r80 tree; custom icon artwork kept.
+
+Rox-Filer2 2.12-r80 (2026-08-08)
+
+* Restore Cut, Copy and Paste in the quick right-click File menu.
+* Wayland: emulate ROX's classic drag action chooser for internal cross-window
+  drags instead of depending on compositor negotiation of GDK_ACTION_ASK.
+* Add technical DND logging for drop actions and chooser decisions.
+* Keep /usr/local/apps/Rox-Filer and existing configuration paths unchanged.
+
+2026-08-08 Rox-Filer2 2.12-r79
+
+- Corregida la apertura de ventanas normales en Wayland desde `rox`,
+  `rox-wayland`, el menú y lanzadores .desktop.
+- La tabla SOAP/RPC ahora se inicializa independientemente del transporte X11.
+  En r78 el retorno temprano de `remote_init()` en Wayland dejaba `rpc_calls`
+  en NULL y `run_soap()` fallaba con `g_hash_table_lookup: hash_table != NULL`.
+- `run_soap()` inicializa defensivamente el registro RPC para rutas que omiten
+  `remote_init()` (incluido el modo desktop).
+- Se mantiene sin cambios la AppDir `/usr/local/apps/Rox-Filer`.
+
+2026-08-08 Rox-Filer2 2.12-r78
+- Project branding changed from ROX-Filer GTK3 to Rox-Filer2 while preserving
+  the original ROX-Filer credits and compatibility configuration paths.
+- Fixed native Wayland menu/AppDir launches: normal filer processes no longer
+  fork after gtk_init() on Wayland, avoiding inherited libwayland connections.
+- `rox` is the canonical automatic launcher; `rox-x11` and `rox-wayland` force
+  their respective backends. Generic ROX-Filer/Rox-Filer2 aliases use the
+  automatic selector.
+- Updated About, --help, package desktop entries and translation catalogues.
+- Runtime AppDir is /usr/local/apps/Rox-Filer with a compatibility symlink
+  /usr/local/apps/ROX-Filer; existing user configuration remains unchanged.
+
+2026-08-07 ROX-Filer 2.12-r76
+
+* Fix normal filer windows launched from menus or the ROX AppDir in native
+  Wayland sessions. The historical remote SOAP transport is X11-only and is
+  now skipped safely on non-X11 displays.
+* Install /usr/local/bin/roxfiler as the automatic session-aware launcher:
+  rox-wayland on Wayland and rox-x11 on X11.
+* Add /usr/bin/rox as a compatibility link to the automatic launcher.
+* Install the X11 error handler only when GTK is actually using X11.
+
+2026-08-07 ROX-Filer 2.12-r75
+
+* MIME icons now resolve through the active GTK/Freedesktop icon theme before
+  the small legacy ROX theme, fixing question-mark icons for normal files.
+* Diagnostic logs record the GTK icon theme, search paths, MIME icon source,
+  resolved icon name and fallback failures.
+* Suppress repetitive non-error GdkPixbuf debug chatter from technical logs.
+* APP_DIR is removed before GLib creates worker threads, avoiding the
+  unsetenv() thread-safety warning.
+
+2.12-r75
+----------
+* Añade registro técnico interno desactivado por defecto para X11 y Wayland.
+* Opciones nuevas: --debug, --log-file, --log-level y --clear-logs.
+* Guarda por defecto en $XDG_STATE_HOME/rox-filer o ~/.local/state/rox-filer.
+* Conserva como máximo cinco registros de 2 MiB cada uno.
+* Registra backend, Layer Shell, escritorio, MIME, terminal, scripts y renombrado.
+* Actualiza la prueba de Labwc para recoger el log interno automáticamente.
+
+2.12-r73
+----------
+* Añade desktop-wayland.c experimental para Labwc mediante GTK Layer Shell.
+* Añade los enlaces rox-x11 y rox-wayland al mismo binario ROX-Filer.
+* Mantiene iconos, unidades, wallpaper y menús en desktop.c compartido.
+* Añade control de instancia Wayland mediante socket Unix.
+* Carga libgtk-layer-shell.so.0 dinámicamente para no afectar X11.
+
+ROX-Filer 2.12-r72 (2026-08-05)
+
+- Run in Terminal now changes explicitly to the script directory before execution, so scripts using relative files work with every terminal emulator.
+- Shell scripts without a shebang use the session shell, then Bash, then /bin/sh; executable text files no longer fail with ENOEXEC merely because they have no extension.
+- Added opt-in ROX_DEBUG_LOG tracing for XDG application launches and terminal commands.
+- Diagnostic 1.5 fixes false Open With failures caused by equivalent /tmp and /initrd paths, tests the real configured terminal, and detects stale ROX processes after upgrades.
+
+ROX-Filer 2.12-r71 (2026-08-05)
+
+- Fixed Run in Terminal so .bash files without a shebang use Bash instead of /bin/sh.
+- Added fallback interpreters for .ash, .dash, .zsh, .ksh, .fish, Perl, Ruby, Lua, Tcl, PHP, JavaScript, AWK and sed scripts.
+- A valid #! line remains authoritative and its interpreter is checked before launch.
+- Restored standards-first XDG launching: GIO now receives a graphical launch context, with direct Exec= expansion only as a fallback.
+- Rename dialogs are transient for the active filer window and explicitly presented, preventing them from opening behind the filer.
+- Added hidden rename-dialog diagnostics and expanded the bundled diagnostic script to version 1.4.
+
+ROX-Filer 2.12-r70 (2026-08-05)
+
+* Open With: local .desktop files now launch their Exec= command directly before falling back to GIO, avoiding false-success D-Bus activations that open nothing.
+* Open With: added hidden diagnostic hooks that exercise the exact ROX launcher with paths containing spaces and Unicode.
+* Terminal: executable scripts with a shebang are parsed through their declared interpreter instead of being launched blindly by the kernel.
+* Terminal: supports CRLF shebang lines, UTF-8 BOMs and /usr/bin/env -S interpreter arguments.
+* Terminal: added exact diagnostic tests for executable shell scripts, non-executable shell scripts, Python scripts and CRLF shebangs.
+* Diagnostics: version 1.3 records the selected MIME application, desktop Exec= line, terminal command, execution mode, arguments and child result.
+* Diagnostics: optional --test-script and --geany-file arguments reproduce user-supplied failing cases in the log.
+
+ROX-Filer 2.12-r69 (2026-08-05)
+
+* Toolbar: replaced the two ambiguous Size buttons with explicit Smaller Icons, Automatic and Bigger Icons controls.
+* Toolbar: added a dedicated Zoom Out button; reducing icon size no longer depends on a hidden secondary click.
+* Terminal: chooses defaultterminal or x-terminal-emulator before falling back to xterm on new configurations.
+* Terminal: parses the configured emulator directly and uses the correct command separator for common terminals.
+* Terminal: Run in Terminal now launches a temporary executable runner, improving compatibility with emulators whose -e option accepts only one command.
+* Terminal: extensionless and uncommon non-executable scripts with a shebang are now recognised.
+
+ROX-Filer 2.12-r68 (2026-08-05)
+
+* Menú contextual: Cortar, Copiar y Pegar aparecen juntos en el nivel principal.
+* Cortar conserva Ctrl+X y el formato estándar x-special/gnome-copied-files.
+* Pegar ya no depende de una posición numérica fija dentro del menú.
+* MIME: se evita consultar fstab_mounts antes de su inicialización al usar -m.
+* Diagnóstico: actualizado para separar stdout y stderr de la prueba MIME.
+
+ROX-Filer 2.12-r67 (2026-08-05)
+
+- Added the private `desktop-backend.h` interface and backend selector.
+- Moved the X11 desktop instance property, refresh ClientMessage handling,
+  EWMH desktop-window hints and X11 stacking code into `desktop-x11.c`.
+- Kept wallpaper, icons, positions, menus, drives and monitor coordination in
+  the common `desktop.c` module.
+- Preserved the existing GTK fallback when the current display has no native
+  desktop backend yet, preparing a later `desktop-wayland.c` implementation.
+- Kept the public startup command unchanged: `rox --desktop`.
+
+ROX-Filer 2.12-r66 (2026-08-05)
+
+- Made `desktop.c`/`desktop.h` the only compiled desktop implementation.
+- Removed the dormant classic `pinboard.c` backend and its pinboard task-list
+  implementation from the source and build.
+- Removed legacy pinboard gesture contexts and pinboard-only drag-and-drop code.
+- Routed legacy ROX panels through `desktop_get_gdk_window()` so they stack
+  above the single `rox --desktop` window without depending on pinboard code.
+- Screen geometry changes now refresh the unified desktop module directly.
+
+2.12-r65 (2026-08-05)
+
+- Purged the obsolete `-p`, `--pinboard`, `-S` and `--rox-session` help
+  records from every source translation catalogue.
+- Regenerated all bundled GNU gettext `.mo` files so no locale can expose
+  removed pinboard switches through `ROX-Filer --help`.
+- Confirmed that command-line parsing accepts only `--desktop` for starting
+  the ROX desktop; `-p` and `--pinboard` are not present in the short or long
+  option tables.
+
+2.12-r64 (2026-08-05)
+
+- Made `ROX-Filer --desktop` the only public command that starts a ROX
+  desktop. The named classic pinboard options `-p` and `--pinboard` were
+  removed from command-line parsing and help.
+- Removed `-S` and `--rox-session`, which could still activate the classic
+  named pinboard indirectly.
+- Removed the classic Pinboard, PinboardAdd, PinboardRemove, SetBackdrop and
+  SetBackdropApp SOAP endpoints so external RPC cannot reactivate the old
+  desktop implementation.
+- Replaced the AppDir menu's Enable/Disable pinboard entries with one
+  Start ROX Desktop action.
+- Made repeated `--desktop` launches refresh the already-running X11/XLibre
+  desktop and exit instead of creating a second desktop window.
+- Removed classic pinboard controls from the Options window. Classic panel
+  compatibility remains available during the transition.
+- Kept the old pinboard source internally for now so it can be removed in
+  smaller, reviewable steps without destabilising unrelated filer code.
+
+2.12-r63 (2026-08-04)
+
+- Fixed folder MIME detection so real directories and links to directories are
+  always handled as the exact Freedesktop type inode/directory.
+- Filtered the folder application list against the applications' current
+  desktop files. Programs such as Geany no longer appear for a directory unless
+  they explicitly declare MimeType=inode/directory.
+- Fixed GTK3 double-click tracking. The first complete double click now opens
+  the selected item instead of being discarded and requiring a second double
+  click.
+- Reserved the active GTK3 theme's user-home icon for the user's home
+  directory. In Puppy this means /root is shown as user-home even when
+  /root/.DirIcon or a GlobIcons association exists.
+- Applied the same rule to the filer window icon while browsing the home
+  directory. Other directories continue to support .DirIcon normally.
+- Added a direct Desktop Entry Exec= fallback when GIO cannot launch a MIME
+  application, especially on Puppy installations without working D-Bus
+  activation.
+- Expanded standard Desktop Entry field codes including %f, %F, %u, %U, %i,
+  %c, %k and %% so applications with more complex Exec= lines can open files.
+- Fixed undefined varargs reads in the .desktop parser, which could make some
+  application entries behave unpredictably.
+- When both launch methods fail, ROX-Filer now returns to the application
+  chooser instead of consuming the click without opening the selected file.
+
+2.12-r61 (2026-08-04)
+
+- Synchronized the maintained ROX-Filer catalogues against one master set of
+  1,461 active interface messages.
+- Added translations for all 279 GTK3 strings introduced by the new
+  desktop, paired-window, search, MIME association and file-action features in
+  Arabic, Catalan, German, Spanish, French, Hungarian, Italian, Japanese,
+  Portuguese, Russian, Simplified Chinese and Traditional Chinese.
+- Completed the remaining untranslated Spanish entries.
+- Removed fuzzy markers from the maintained catalogues and regenerated every
+  bundled GNU gettext .mo file.
+- Added pt and zh locale aliases and a translation coverage report.
+- Added a current messages.pot template so future translations begin from the
+  same source catalogue.
+- Historical upstream strings without a native translation remain visible in
+  English instead of becoming blank or disappearing from the interface.
+
+2.12-r60 (2026-08-04)
+
+- Replaced the empty Open With branch with a reliable Open With command that
+  always opens the complete XDG application chooser.
+- Added a custom GTK3 chooser which lists MIME-compatible applications first
+  and then all installed applications, including direct scans of the real XDG
+  application directories when mimeinfo.cache is incomplete.
+- Kept Add Custom Application available from the chooser so a user can enter a
+  command when no installed application is suitable.
+- Recognised directories as inode/directory for MIME applications and custom
+  actions instead of excluding folders from the modern association system.
+- Moved Search in This Folder to the top of the selected-folder menu and changed
+  its menu icon to the normal small edit-find icon.
+- Kept MIME applications and matching custom actions visible directly at the
+  beginning of the contextual menu.
+- Added a direct Add File Action entry for the current file or directory; its
+  manager remains beside MIME associations in Options.
+- Updated the Spanish catalogue for the corrected chooser and menu labels.
+
+2.12-r59 (2026-08-03)
+
+- Restored the classic ROX MIME-tools workflow: applications associated with a
+  selected file are shown directly at the top of the contextual File menu.
+- Kept the modern XDG/GIO backend while adding a fallback scanner for actual
+  .desktop files in the user and system application directories. This makes
+  Open With useful on Puppy and other small distributions even when
+  mimeinfo.cache is missing or outdated.
+- Open With now lists the default, recommended, registered and desktop-declared
+  applications without depending only on the GIO recommendation cache.
+- Matching user file actions are displayed beside the MIME applications rather
+  than being hidden inside a separate empty Custom Actions submenu.
+- Added Add File Action, Manage Applications and Manage File Actions entries to
+  the Open With menu. New actions opened from a selection are pre-filled with
+  the current MIME type and target kind.
+- Merged File Associations and Custom Actions into one Options page named
+  MIME Types and File Actions, with direct Add Application and Add File Action
+  buttons plus both managers in the same place.
+- Removed the separate Custom Actions branch from the contextual menu.
+- Continued to ignore legacy OpenWith and SendTo directories without deleting
+  any existing user data.
+- Updated the Spanish catalogue for the new foreground MIME and file-action UI.
+
+2.12-r58 (2026-08-03)
+
+- Removed the active use of the historical ROX OpenWith and SendTo directories.
+  Existing directories are left untouched but are no longer read by the filer.
+- Replaced the file Open With menu with applications provided by GIO and the
+  standard XDG desktop application database.
+- Added Choose Another Application with an optional remember-as-default control.
+- Files without a default association now open the GTK application chooser directly;
+  the same dialog also offers Add Custom Application.
+- Added Add Custom Application for creating user .desktop launchers below the
+  active user's XDG data directory.
+- Added a GTK3 icon chooser with SVG, PNG, JPEG, WebP and XPM previews. Selected
+  icons are copied into the active user's hicolor icon tree so removable source
+  paths are not retained.
+- Added management of ROX-created custom applications from the Options window.
+- Added modern Custom Actions as a replacement for legacy SendTo entries. Actions
+  can target files, directories or symbolic links and can be limited by MIME
+  type and single or multiple selection.
+- Added a Custom Actions manager with Add, Edit, Remove and Enable controls.
+- Custom action commands are validated before their desktop-entry files are saved.
+- Changed the default right-click behaviour so selected files and directories
+  show their contextual actions directly; the general ROX menu remains available
+  on empty space or with the Control modifier.
+- Kept all user paths distribution-independent through GLib XDG functions; no
+  /root or fixed /home path is used by the new modules.
+- Added new XDG application and Custom Actions pages to the rebuilt Options GUI.
+
+Build fix
+---------
+- Include main.h and support.h in filer_pair.c so the paired-window module has declarations for home_dir and pathdup.
+
+2.12-r57 (2026-08-02)
+
+- Reorganised the GTK3 Options window into modern General, Navigation and
+  Clicks, View, Thumbnails, Paired Windows, Search, File Operations, Toolbar,
+  Desktop and Classic Compatibility pages.
+- Added an optional directory-only single-click mode. Files and AppDirs keep
+  the double-click behaviour when this mode is active.
+- Added native paired ROX-Filer windows without wmctrl, xprop, Xdialog or
+  external window-management scripts. The feature supports left/right and
+  top/bottom layouts, configurable split and gap, remembered directories,
+  menu and toolbar actions, and --pair / --pair-realign commands.
+- Added ROX File Search as a separate C/GTK3 binary named rox-find. It follows
+  the active GTK theme and uses the supplied rox-find application icon.
+- Integrated Search in This Folder and Search in Selected Folders into the
+  ROX contextual menu, plus an optional Search toolbar action.
+- Added recursive name and glob search, hidden-file, case, type, size,
+  symbolic-link and filesystem controls, optional text-content search with a
+  configurable maximum file size, cancellation and progressively displayed
+  results.
+- Added result actions for Open, Show in ROX-Filer, Open Parent Folder, Copy
+  Path and Move to Trash.
+- Added rox-find.desktop and Arabic, Catalan, German, Spanish, French,
+  Hungarian, Italian, Japanese, Portuguese, Russian and Chinese catalogues.
+- Added the real ROX-Filer --desktop-refresh command. It sends an X11 client
+  message to the already-running ROX Desktop and refreshes desktop files,
+  Trash, devices, work area and icon placement without starting a second
+  desktop process.
+- Made the legacy SendTo directory menu optional and disabled by default. XDG
+  application menus remain available. Native terminal actions are hidden when
+  they do not apply instead of remaining as disabled clutter.
+- Moved thumbnail storage to the Freedesktop cache location under
+  ~/.cache/thumbnails/normal and updated cache purging accordingly.
+- Added configurable Recently Visited history length and optional filtering of
+  directories that no longer exist.
+- Preserved broken symbolic links in normal filer views so accidental target
+  deletion remains visible to the user.
+- Added the rox-find binary, desktop entry, application icons and translations
+  to Debian and portable package output.
+- Improved paired-window layout on small monitor work areas and prevented the
+  normal filer minimum geometry from forcing the paired windows to overlap.
+- Improved ROX File Search shutdown so closing the window cancels an active
+  search safely and exits after its worker finishes.
+- Updated Debian dependency metadata to accept both current t64 GTK/GLib
+  runtime package names and their older compatible names.
+- Fixed a leaked resolved path in filer_close_recursive().
+- Fixed ownership handling for the parent array returned by
+  xdg_mime_list_mime_parents() by using free() instead of g_strfreev().
+
+2.12-r56 (2026-07-31)
+
+- Added application-pet.svg, application-x-sfs.svg and
+  application-x-squashfs-image.svg to ROX-Filer/ROX/MIME.
+- Added DEBIAN/postinst to create missing hicolor mimetypes directories,
+  install the three SVG MIME icons in 16x16, 24x24, 48x48 and scalable,
+  and refresh the GTK icon cache.
+- Added DEBIAN/postrm to remove the postinst-created icon copies cleanly.
+
+2.12-r54 (2026-07-29)
+
+- Added real --desktop-wallpaper and --desktop-apps command-line options.
+- Both desktop managers can run without starting a second desktop window.
+- Fixed --help printing gettext catalogue metadata after the normal help text.
+- Kept the existing translated help block and inserted the new commands safely.
+
+2.12-r53 (2026-07-29)
+
+- Added a standard Freedesktop Trash button at the end of the filer toolbar.
+- Added Open Trash, Restore Selected and Empty Trash actions.
+- Added a movable Trash icon to ROX Desktop, with empty/full theme icons.
+- Added a fallback standard ~/.local/share/Trash implementation for Puppy systems without a GIO trash backend.
+- Changed New into a drop-down toolbar button with Directory, Blank File and templates.
+- Bundled Script, Text, WebPage and Python 3 templates under ROX-Filer/Templates.
+- User templates override bundled templates with the same name.
+- Updated translation metadata and bundled MO catalogs.
+- Corrected the long --url option to use the same action as -U.
+
+ROX-Filer 2.12-r52
+====================
+
+- Fixed a full-screen drive overlay that intercepted desktop icon input.
+- Desktop launchers can again be opened, dragged and removed.
+- Ctrl-click, Shift-click and Ctrl+Alt-click provide multiple selection.
+- Dragging one selected icon moves the whole selected group.
+- Delete moves all selected desktop items to Trash; Enter opens them.
+- Drives and desktop items now share one GtkFixed without overlapping input.
+
+ROX-Filer 2.12-r51
+--------------------
+- Force square styling on every GtkMenu, including the overflow menu created
+  internally by GtkToolbar.
+- Apply the same square styling to GtkPopover, popup windows and tooltips.
+- Keep all colours, fonts, spacing and selection states controlled by the
+  active GTK3 theme.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r49 - 2026-07-29
+
+Transparent popup corner correction
+-----------------------------------
+
+- Keeps the themed rounded popup appearance introduced for the main context
+  menu and shared by all ROX menus and submenus.
+- Clears every native GTK popup surface to transparent before the active theme
+  renders the menu. This removes the four black rectangular corner remnants
+  visible around rounded menus on light backgrounds.
+- Sets the popup GdkWindow background to fully transparent when it is realized.
+- Adds an X11 window-shape fallback so the rounded corners are physically cut
+  away even when no compositor is running and RGBA alpha would otherwise show
+  as black.
+- Does not force menu foreground, background or selection colours; those remain
+  controlled by the active GTK3 theme.
+
+---------------------------------------------------------
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r48 - 2026-07-29
+
+Menu and popup regression correction
+------------------------------------
+
+- Restored the r46 menu constructor that gave the main context menu its
+  correct themed appearance.
+- The same constructor is used by main menus, submenus, drag-and-drop action
+  menus, bookmarks, drive menus, desktop menus and application menus.
+- Removed the custom black tooltip drawing and app-paintable tooltip window.
+  Tooltips now use the active GTK3 theme for background, border and text.
+- Keeps the r47 drive offset controls, About icon and version tracking.
+
+---------------------------------------------------------
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r47 - 2026-07-29
+
+GTK menus and submenus
+- Removed the application-paintable RGBA popup implementation introduced in
+  r46. Every popup now uses GTK3's normal menu rendering from the active theme.
+- Fixed black submenu backgrounds, unreadable submenu text, stale black popup
+  rectangles and unwanted custom outlines around popup corners.
+
+Drive icon fine adjustment
+- XOffset and YOffset controls now move the complete drive group one pixel per
+  arrow press and preview the result immediately while the dialog remains open.
+- Closing without Apply restores the last confirmed offsets; Apply saves the
+  current fine position to desktop.conf.
+
+About and version
+- The About dialog now uses ROX-Filer/ROX-Filer.png and reports version
+  2.12-r47 from AppInfo.xml/VERSION.
+
+---------------------------------------------------------
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r46 - 2026-07-29
+
+GTK theme selection
+- The custom icon view now asks GtkStyleContext to render the selected
+  background, frame and text instead of reading symbolic colours manually.
+- File selections remain in GTK_STATE_FLAG_SELECTED while a context menu is
+  open, preventing light themes from turning the selected filename into faint
+  grey text on a white background.
+- Normal, selected and inactive colours continue to come from the active GTK3
+  theme; no ROX colour options were restored.
+
+Drive icon arrangement
+- Added a complete EssoraWM-style Drive Icon Layout dialog.
+- It provides internal/removable/network filters, labels, frame, reverse order,
+  quick unmount, horizontal/vertical orientation, left/centre/right and
+  top/centre/bottom alignment, icon size, spacing and X/Y offsets.
+- Added Arrange Drive Icons... and Realign Drive Icons to the desktop Drive
+  Icons submenu. Applying or realigning reserves the drive area again and
+  moves desktop launchers only when they overlap it.
+- The dialog remains open after Apply and includes a Defaults button using the
+  supplied 32/87/87/20/-40 Essora layout.
+
+GTK menu corners
+- All ROX menus now use one RGBA-aware constructor so rounded theme corners are
+  transparent instead of leaving square popup corners.
+- Removed the forced outer menu border and shadow while leaving menu colours,
+  typography and selected-item styling under control of the active GTK theme.
+
+---------------------------------------------------------
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r45 - 2026-07-29
+
+GTK theme colours
+- The icon collection now uses the active GTK theme's selected foreground and
+  selected background as one matched pair.
+- Fixed unreadable selected filenames with light GTK themes.
+- The details view no longer overrides GtkTreeView text colours.
+- No private ROX file-type colour is reintroduced.
+
+Drive layout
+- Added EssoraWM-compatible drive geometry keys: Vertical, ReversePack,
+  SpacingX, SpacingY, XOffset, YOffset, XPos and YPos.
+- Added internal, removable and network filters plus ShowLabels and ShowFrame.
+- Defaults match the supplied EssoraWM configuration: 32 px, horizontal,
+  bottom-left, 87 px spacing, XOffset 20 and YOffset -40.
+- The calculated drive rectangle remains reserved from the desktop icon grid.
+- Opening Desktop Preferences no longer destroys custom XPos/YPos values when
+  the selected corner was not changed.
+
+Wallpaper selector
+- Apply and thumbnail double-click no longer close the wallpaper selector.
+- The dialog remains open until Close or the window-frame close control is used.
+
+---------------------------------------------------------
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r44 - 2026-07-29
+
+Desktop labels
+- Removed the custom Cairo/Pango draw callback from native desktop and drive labels.
+- GtkLabel now performs normal glyph rendering on every supported Puppy GTK3 build.
+- Added dedicated CSS classes for desktop and drive labels.
+- Labels use white text with an eight-direction black text-shadow and no rectangular backing.
+- Selected desktop items retain the active GTK theme selection colours.
+- Includes the r41/r42 out-of-tree and path-with-spaces build fixes.
+
+---------------------------------------------------------
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r42 - 2026-07-29
+
+Build system
+- AppRun --compile now invokes configure as ../src/configure from ROX-Filer/build.
+- This keeps srcdir relative and prevents GNU make from splitting source paths
+  when the extracted package is located inside a directory containing spaces.
+- Prevents circular and missing-target errors involving paths such as
+  /initrd/mnt/dev_save/... and src/configure.in.
+
+---------------------------------------------------------
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r41 - 2026-07-29
+
+Build system
+- Fixed AppRun --compile when using the separate ROX-Filer/build directory.
+- Makefile.in now references Makefile.in, config.h.in, configure and configure.in through $(srcdir).
+- Prevents: "No rule to make target 'Makefile.in', needed by 'Makefile'."
+
+---------------------------------------------------------
+
+- Removed the file-type colour controls from ROX Options. File and directory
+  names now use the normal foreground colour supplied by the active GTK theme.
+- Removed the classic pinboard foreground, background and shadow colour
+  controls. Legacy saved colour keys are ignored.
+- Normal filer backgrounds, text and selected states are now controlled by the
+  current GTK theme instead of private ROX colour values.
+- Removed the dark translucent rectangles behind native desktop labels.
+- Desktop application, file, folder and drive labels are now drawn as white
+  text with a thin black outline for reliable contrast over any wallpaper.
+- Selected desktop items keep the active GTK theme's selected foreground and
+  background colours.
+- The classic ROX pinboard follows the same transparent outlined-label style
+  and uses the GTK theme background as its no-wallpaper fallback.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r39 - 2026-07-29
+---------------------------------------------------------
+
+- File associations now use GIO and the Freedesktop XDG standard exclusively.
+  The user default is read from `$XDG_CONFIG_HOME/mimeapps.list`, normally
+  `~/.config/mimeapps.list`, with the normal system XDG fallbacks.
+- ROX no longer reads or writes its private `MIME-types` associations under
+  `~/.config/rox.sourceforge.net` or `/root/Choices`.
+- “Set Default Application...” now opens the standard GTK application chooser
+  and writes the selected default through `g_app_info_set_as_default_for_type`.
+- Desktop launchers, files and drive icons now share one collision model.
+  The actual drive-box rectangle is reserved in whichever corner it occupies,
+  and desktop items that overlap it are moved to the next free grid cell.
+- Saved duplicate or invalid positions are repaired automatically without
+  resetting valid manually placed icons.
+- Delayed work-area refreshes were restored for system startup and after wbar
+  restarts, so panel margins and drive positions settle correctly.
+- Added Ctrl+click multiple selection for desktop files and launchers.
+- Desktop labels now use a translucent dark backing and text shadow for
+  readability on both light and dark wallpapers.
+- The internal Close toolbar item beside Partitions is removed from the actual
+  source and toolbar list; only the window-frame close control remains.
+- Added translations for the new XDG default-application interface in Arabic,
+  Catalan, German, Spanish, French, Italian, Portuguese, Hungarian, Japanese,
+  Russian, Simplified Chinese and Traditional Chinese.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r38 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): every normal ROX-Filer window and dialog
+  is centred after it is mapped, using the actual monitor work area rather
+  than the full-screen desktop parent. Panels, pinboard, menus, tooltips and
+  DND surfaces remain position-exempt.
+- GtkDialog windows no longer inherit the global 640x400 minimum. Compact
+  confirmations such as Remove from desktop keep their natural size, so their
+  buttons remain visible above the taskbar/panel.
+- Added generic active-theme icons to every entry in the main filer context
+  menu, including branch and toggle items. The item factory now supports icons
+  on branches and check/radio entries.
+- Copy to Backgrounds is now directly below Open With and uses
+  preferences-desktop-wallpaper.
+- Added icons to native desktop item, desktop root and drive-settings context
+  menus.
+- ROX Desktop now unconditionally uses ~/Desktop, ignoring translated XDG
+  paths such as ~/Escritorio and old saved directory values.
+- Replaced fragile numeric menu positions with direct widget lookups for
+  Duplicate, Link, Shift Open, Set Run Action and Set Icon.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r37 - 2026-07-28
+---------------------------------------------------------
+
+- Desktop refreshes are scheduled after wallpaper/wbar changes and during
+  startup while the final work area settles.
+- Duplicate desktop positions are repaired and new launchers are arranged from
+  top to bottom before starting the next column.
+- The filer toolbar no longer shows its internal Close button beside
+  Partitions; the window-frame close control remains available.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r36 - 2026-07-28
+
+- Drive icons now remain inside the active GTK icon theme selected by
+  gtk-icon-theme-name.
+- Removed the filesystem scan across all installed themes, which could load
+  GNOME artwork even when another theme was selected.
+- USB uses drive-removable-media, sr0/optical uses media-cdrw, and SD/MMC uses
+  media-flash as their canonical names.
+- Removed GNOME-specific drive icon aliases and hard-disk fallbacks for
+  removable, optical and flash media.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r35 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): corrected the normal Rename window. The
+  GtkSavebox used by Rename, Duplicate, Symlink and Create no longer requests
+  placement beside the mouse and now opens centred.
+- Removed every remaining `GTK_WIN_POS_MOUSE` request from normal ROX-Filer
+  dialogs. Bulk Rename, item editing, properties, type/icon dialogs, panel
+  confirmations, bookmarks, help windows and file-manager windows now request
+  centred placement consistently.
+- Added explicit centring to dialogs that previously relied entirely on the
+  window manager, including unmount prompts, display-setting dialogs, desktop
+  wallpaper/preferences dialogs and desktop application confirmations.
+- Desktop, pinboard, panel, tooltip and popup surfaces retain their special
+  placement and are not treated as ordinary centred application windows.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r34 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): standardized the primary device icon names
+  on the names commonly available in Puppy icon themes: `drive-removable-media`
+  for USB/removable drives, `media-cdrw` for optical drives such as `sr0`, and
+  `media-flash` for SD/MMC cards.
+- More specific Freedesktop, GNOME and Puppy icon names remain as secondary
+  fallbacks. `drive-harddisk` is still restricted to the final fallback and is
+  never preferred for USB, optical or flash media.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r33 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): corrected the final drive-icon resolver.
+  USB, SD/MMC, optical (including sr0), floppy, SSD/NVMe, network and internal
+  units now keep their semantic icon order instead of moving drive-harddisk to
+  the front whenever the active GTK theme lacks a specific name.
+- ROX now mirrors EssoraWM's fallback search through Puppy pixmap directories
+  and all installed icon themes. An incomplete custom theme can no longer make
+  a USB stick or optical drive appear as an internal hard disk.
+- Added symbolic and legacy Puppy/GNOME icon-name fallbacks while preserving
+  the selected icon theme whenever it provides the correct device icon.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r32 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): removed the global map-time
+  `GTK_WIN_POS_CENTER_ALWAYS` hook introduced with the operation dialogs.
+  Dialogs are centred before being shown, avoiding repeated window-manager
+  geometry negotiations that delayed right-click menus.
+- Copy, move, Trash and Delete GIFs now stop and are released when the
+  operation finishes, so completed dialogs do not continue repainting.
+- ROX Desktop drive scans now run in a worker thread. The periodic
+  `lsblk`/sysfs scan no longer blocks GTK's main loop or delays the desktop
+  context menu. Desktop-folder changes no longer trigger a drive rescan.
+- Partitions inherit transport, removable, model, optical and rotational data
+  from their physical parent through `lsblk PKNAME` and sysfs. This fixes USB
+  partitions whose own `TRAN` field is empty.
+- ROX Desktop and the Partitions GUI now call the same icon function. It first
+  uses the icon supplied by GIO when available, then resolves USB, SD/MMC,
+  optical, SSD/NVMe, network and internal fallback names from the active GTK
+  icon theme.
+- Agregado por josejp2424 (2026): on X11, wallpaper changes also update the
+  root pixmap through hsetroot, feh or xwallpaper. When wbar is already
+  running, ROX performs the EssoraWM-style verified refresh asynchronously:
+  stop live non-zombie instances, reapply the wallpaper and start one fresh
+  wbar process.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r31 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): the shared drive icon resolver checks the
+  active GTK icon theme explicitly and selects the first icon that exists.
+- Added additional Puppy-compatible icon-name fallbacks while keeping standard
+  Freedesktop icon names as the preferred choices.
+- Agregado por josejp2424 (2026): right-clicking a desktop launcher opens an
+  item-specific menu with Open and Remove. Remove deletes only the copied
+  launcher from XDG_DESKTOP_DIR and removes its saved desktop position.
+- Modificado por josejp2424 (2026): animated copy, move and delete windows
+  start in compact mode with the empty operation log hidden. A Details control
+  reveals the log when requested; questions and errors reveal it automatically.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r30 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): all GtkDialog-based operation and
+  auxiliary windows are now requested at the centre of the screen instead of
+  appearing beside the mouse pointer. This includes copy, move, delete,
+  create/save, properties, confirmation and file-selection dialogs.
+- Agregado por josejp2424 (2026): copy and move operation windows display the
+  bundled animated `ROX-Filer/images/rox_copi.gif` while the operation runs.
+- Agregado por josejp2424 (2026): Trash, Delete and Delete Permanently windows
+  display the bundled animated `ROX-Filer/images/rox_delet.gif`.
+- The animations are loaded directly by ROX-Filer through
+  `GdkPixbufAnimation`; no script, external image viewer or additional runtime
+  command is required.
+- The existing real progress bar, operation log, conflict controls and error
+  reporting remain available below the animation.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r29 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): replaced the automatic `GtkIconView`
+  desktop layout with a movable `GtkFixed` icon layer. Files and `.desktop`
+  launchers can now be dragged to any position and their coordinates are
+  restored from `desktop-positions.conf`.
+- Added optional grid snapping and clamping to the primary monitor work area,
+  so icons remain visible after resolution or monitor-layout changes.
+- Added independent 24, 32, 48 and 64 pixel size settings for desktop icons
+  and drive icons.
+- Added one-click or double-click activation for desktop items. The basic
+  icon size and click behaviour can also be selected directly from the
+  **Add Programs to Desktop** manager.
+- Added a compact **ROX Desktop Preferences** dialog for desktop icon size,
+  click behaviour, grid snapping, drive visibility, drive size, quick
+  unmount button, position and orientation.
+- Added an icon-size submenu to **Drive Icons** and made the quick unmount
+  overlay optional.
+- Modificado por josejp2424 (2026): created one shared `GThemedIcon` resolver
+  for both ROX Desktop and the normal Partitions GUI. USB, SD/MMC, optical,
+  SSD/NVMe, network and internal drives now use the same ordered theme-icon
+  fallback list in both interfaces.
+- Added and rebuilt translations for the maintained languages.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r28 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): fixed the r27 build failure in
+  `desktop_apps.c` by including `global.h` before `i18n.h`, so the GTK3
+  compatibility type `RoxItemFactoryEntry` is defined when the translation
+  declarations are parsed.
+- Removed the deprecated `gdk_screen_get_width()` and
+  `gdk_screen_get_height()` fallback from the desktop monitor geometry code.
+  Monitor dimensions continue to come from the GTK3 `GdkMonitor` API.
+- No desktop behaviour or build workflow was changed.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r27 - 2026-07-28
+---------------------------------------------------------
+
+- Agregado por josejp2424 (2026): replaced **Open Desktop Folder** in the
+  desktop context menu with **Add Programs to Desktop...**.
+- Added an integrated GTK3 application manager inspired by the EssoraWM
+  desktop manager. It scans the user and system XDG application directories,
+  provides live search, shows application names, descriptions and theme icons,
+  and indicates which launchers are already on the desktop.
+- Add copies the selected `.desktop` launcher into the real
+  `XDG_DESKTOP_DIR`; Remove deletes that desktop copy after confirmation.
+  PuppyPin and external scripts are not used.
+- Desktop launchers now display their XDG Name and Icon instead of a generic
+  document icon and are executed through `GDesktopAppInfo` when activated.
+- Added `gio-unix-2.0` to the existing build dependencies. This is supplied by
+  the same GLib development package normally installed with GTK3 development
+  files.
+- Added translations and rebuilt the bundled message catalogues for the
+  maintained languages.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r26 - 2026-07-28
+---------------------------------------------------------
+
+- Modificado por josejp2424 (2026): ROX Desktop now reads the complete
+  monitor layout through GDK/XRandR and creates a desktop window covering the
+  full virtual screen instead of relying on a fixed-size fullscreen request.
+- The wallpaper is drawn independently on every monitor and supports Fill,
+  Fit, Stretch, Center and Tile modes.
+- Resolution, monitor and work-area changes are detected at runtime; the
+  desktop geometry, wallpaper and drive placement are refreshed automatically.
+- Desktop drive icons now start horizontally at the bottom-left of the primary
+  monitor work area, above the panel. Users can move the group to any corner
+  and choose horizontal or vertical orientation from the desktop menu.
+- Mounted drives display a compact theme-icon button in the upper-right corner
+  for quick unmounting. Optical media use the same button for Eject.
+- Desktop files and drive icons now use separate GTK layers, allowing their
+  layout and actions to evolve independently.
+- Partitions inherit USB, SD/MMC, NVMe/SSD, removable and optical metadata from
+  their parent block device through sysfs. ROX Desktop and the Partitions GUI
+  therefore use the same device classification and the same theme icon.
+- Improved USB icon fallback order with drive-harddisk-usb and other standard
+  theme names.
+- Desktop configuration remains in
+  ~/.config/rox.sourceforge.net/ROX-Filer/desktop.conf.
+- Added translations and rebuilt bundled message catalogues for the maintained
+  languages.
+
+ROX Desktop base (2026-07-27)
+--------------------------------
+* Agregado por josejp2424: nuevo modo experimental `--desktop`.
+* Agregado por josejp2424: configuración XDG en ~/.config/rox-filer.
+* Agregado por josejp2424: monitor de XDG Desktop y volúmenes GIO.
+* Agregado por josejp2424: apertura mediante asociaciones XDG.
+
+ROX-Filer 2.12 GTK3 - r21 - 2026-07-26
+
+Back/Forward navigation and complete partition actions
+------------------------------------------------------
+
+- Added a per-window navigation history with compact Back and Forward toolbar
+  buttons using the standard `go-previous` and `go-next` icon-theme names.
+- Added Alt+Left and Alt+Right keyboard shortcuts.
+- Back and Forward are disabled automatically when no corresponding history
+  entry exists; entering a new path after going back clears the forward branch.
+- Limited each window history to 100 paths to preserve ROX-Filer's lightweight
+  behaviour.
+- Added a traditional right-click menu to every partition button with Open,
+  Mount, Unmount and Eject actions.
+- Kept the existing left-click behaviour: a mounted partition opens directly,
+  while an unmounted partition is mounted and then opened.
+- Puppy/root sessions unmount directly with `umount`; regular-user sessions can
+  use `udisksctl unmount -b`.
+- Removable devices are safely unmounted before ROX-Filer attempts
+  `udisksctl power-off` or the `eject` fallback.
+- Partition and mount state is refreshed after successful mount, unmount or
+  eject operations.
+- Clarified in the README that this development line is based on the ROX-Filer
+  2.11 source used by Woof-CE; 2.12 GTK3 is the version of this maintained fork.
+- Added translations and rebuilt bundled `.mo` catalogues for Arabic, Catalan,
+  German, Spanish, French, Hungarian, Italian, Japanese, Brazilian and European
+  Portuguese, Russian, Simplified Chinese and Traditional Chinese.
+- Marked every new or modified source block with
+  `Agregado por josejp2424 (2026)` or `Modificado por josejp2424 (2026)`.
+
+ROX-Filer 2.12 GTK3 - r20 - 2026-07-26
+
+GTK3 hidden-files toolbar icon
+--------------------------------
+
+- Changed the Hidden toolbar action to prefer the `cab_view` eye icon from the
+  active GTK3 icon theme.
+
+- Added a cross-theme fallback chain: `cab_view`, `view-hidden-files`,
+  `view-hidden-files-symbolic`, `view-reveal` and `view-reveal-symbolic`.
+
+- The bundled `rox-show-hidden` image is now used only as a final compatibility
+  fallback when the active icon theme contains none of the supported names.
+
+- The toolbar icon now follows Puppy/GTK3 icon-theme changes without depending
+  on a theme-specific copy of the historical ROX image.
+
+ROX-Filer 2.12 GTK3 - r19 - 2026-07-26
+
+Standard Trash and batch deletion
+---------------------------------
+
+- The normal Delete key now moves selected items to the standard Freedesktop
+  Trash through GIO, matching the behaviour of PCManFM, EssoraFM and other
+  GTK file managers.
+- Added a compact ROX-style confirmation with small action buttons.
+- Added a separate Delete Permanently action on Shift+Delete.
+- Permanent deletion asks once for the whole selection instead of once per
+  file, then refreshes only the selected top-level paths.
+- Moving a directory to Trash no longer recursively processes every file; the
+  complete directory is moved by the GIO trash backend.
+- Filesystems without Trash support report a clear error and are never silently
+  converted to permanent deletion.
+- Choice dialogs are exempt from the 640x400 work-window minimum so they retain
+  the compact traditional ROX appearance.
+- Added translations and precompiled message catalogues for all languages
+  maintained by this GTK3 port.
+
+ROX-Filer 2.12 GTK3 r18 - 2026-07-26
+
+Compact ROX-style conflict buttons
+----------------------------------
+
+- Replaced the oversized 2x2 conflict-policy grid with compact action buttons
+  in the standard GtkDialog action area.
+- The dialog now follows the visual layout of the original ROX-Filer copy
+  window, with small buttons aligned along the bottom.
+- Removed the forced 640 x 400 size from this selector and exempted it from the
+  global minimum used by normal filer windows.
+- The available policies remain Ask, Skip all, Newer and Replace all.
+- Added tooltips containing the complete policy descriptions.
+- Ask remains the safe default and can be activated with Enter.
+- Added the compact Ask translation to the Arabic and Catalan catalogues and
+  rebuilt their bundled .mo files.
+
+ROX-Filer 2.12 GTK3 r17 - 2026-07-26
+
+ROX-style conflict policy buttons
+---------------------------------
+
+- Replaced the conflict-policy drop-down menu with four large, visible buttons.
+- The available actions remain: ask for each conflict, replace existing files,
+  skip existing files, and replace only when the source is newer.
+- Arranged the choices in a compact two-by-two grid inside the 640 x 400 dialog.
+- Added standard themed icons to each choice for faster visual recognition.
+- The Ask button is the safe default and can be activated with Enter.
+- The Cancel button remains separate in the normal GTK/ROX dialog action area.
+- Reused the existing translated strings, so the button interface is available
+  in every language already included with the rsync conflict dialog.
+- Kept the per-file "Apply this decision to all remaining conflicts" option
+  when the user chooses to ask for each conflict.
+
+ROX-Filer 2.12 GTK3 r16 - 2026-07-26
+
+Fast rsync copy and move engine
+-------------------------------
+
+- Added a hybrid file-operation engine based on rsync for faster local copies.
+- Copying a directory now uses one rsync process for the complete directory
+  tree instead of launching a separate cp process for every regular file.
+- Multiple selected files and directories are copied in one rsync batch when
+  their destination types are compatible.
+- Moves inside the same filesystem continue to use the fast rename/mv path.
+- Moves across filesystems and directory merges use rsync with
+  --remove-source-files, followed by safe removal of directories that are
+  actually empty.
+- Added --partial so an interrupted rsync copy can retain partial transfer data.
+- Added an automatic fallback to the classic ROX-Filer engine when rsync is not
+  installed.
+- The fallback remains fully functional and now also honours the selected
+  conflict policy.
+
+Conflict handling
+-----------------
+
+- Added a single conflict-policy dialog when destination items already exist.
+- Available choices are: ask for each conflict, replace existing files, skip
+  existing files, or replace only when the source is newer.
+- Added "Apply this decision to all remaining conflicts" to the classic
+  per-conflict comparison dialog.
+- Replacing or skipping all remaining conflicts no longer requires pressing
+  Enter or clicking a button for every individual file.
+- Conflict decisions apply only to the current operation and are reset before
+  the next copy or move.
+- Added translated rsync errors, completion messages and conflict controls.
+
+Internationalisation
+--------------------
+
+- Added all new rsync and conflict-policy strings to Arabic, Catalan, German,
+  Spanish, French, Italian, Portuguese, Japanese, Hungarian, Russian,
+  Simplified Chinese and Traditional Chinese catalogues.
+- Rebuilt the bundled .mo catalogues, including generic pt and zh aliases.
+- Catalogues remain inside the ROX AppDir under ROX-Filer/Messages; no duplicate
+  installation under /usr/share/locale is required.
+
+ROX-Filer 2.12 GTK3 r15 - 2026-07-26
+
+GTK3 folder icon theme correction
+---------------------------------
+
+- Fixed normal directory icons using an old `inode_directory.png` MIME override
+  instead of the standard folder icon from the active GTK3 icon theme.
+- Normal folders now request `folder` first and use `folder-symbolic` only as a
+  fallback.
+- Legacy MIME-icons remain available for other MIME types but can no longer
+  override the colour and appearance of ordinary folders.
+- Removed the historical `inode-directory.png` and `inode-mount-point.png`
+  links to `/usr/lib/X11/pixmaps/folder48.png`, which forced Puppy's old folder
+  colour instead of the active GTK3 icon theme.
+- Per-directory `.DirIcon` images and AppDir icons continue to take priority.
+- Added automatic icon-cache invalidation when the active GTK3 icon theme
+  changes, allowing folder icons to refresh without restarting ROX-Filer.
+
+ROX-Filer 2.12 GTK3 r14
+--------------------------
+- Partitions is now the permanent first toolbar item, before Up.
+- Partition filtering now follows EssoraWM's exact lsblk conditions.
+- Successful lsblk results are no longer mixed with broad sysfs/runtime scans.
+- ROX-Filer respects ~/.config/essorawm/hidden-drives.
+- Puppy/sysfs detection remains only as a fallback when lsblk is unavailable.
+
+ROX-Filer 2.12 GTK3 r13
+------------------------
+
+- Fixed the GTK3 icon-view scrollbar for directories containing more items
+  than fit in the visible window. GtkViewport now uses the collection's
+  natural vertical size instead of its small minimum requisition, allowing
+  access to every visible file in large directories such as /usr/bin.
+- The fix preserves the normal hidden-file option: dot files remain hidden
+  until the user enables hidden files.
+
+ROX-Filer 2.12 GTK3 r12 - 2026-07-26
+-------------------------------------------
+- Replaced the fragile incremental collection update search with linear pointer
+  matching before sorting. Metadata changes from TYPE_UNKNOWN to a real file
+  type can no longer make items disappear from the icon view.
+- Added an authoritative end-of-scan verification against Directory.known_items.
+  If even one visible item is missing, duplicated or stale, the view is rebuilt
+  from the complete directory contents.
+- Forced a full GTK3 layout recalculation after scanning so the viewport and
+  scrollbar include every visible row.
+- Locked the safe display order to folders first and all remaining visible files
+  afterwards, sorted by name. Removed the Sort button from the toolbar.
+- Expanded partition detection to combine lsblk, Puppy runtime drive_* entries
+  and /sys/class/block partitions, while preventing duplicate devices.
+- Relaxed the partition acceptance rule to match EssoraWM and include real
+  partitions even when old Puppy lsblk versions omit TYPE or filesystem data.
+- Kept hidden files controlled exclusively by the existing Hidden button.
+- Added or updated josejp2424 attribution comments in every modified block.
+
+ROX-Filer 2.12 GTK3 r11 - 2026-07-26
+-------------------------------------------
+- Enforced a real 640x400 minimum directly on every normal filer window,
+  including windows restored from an older saved geometry and automatic
+  icon-layout resizes.
+- Disabled inherited, per-directory and glob filters in the normal filer view
+  so every visible folder and every visible file is always displayed.
+- Kept hidden-file visibility controlled only by the existing Hidden button.
+- Moved the permanent Partitions button immediately after Up and added a
+  fallback insertion path so it cannot disappear because of old toolbar
+  customisation settings.
+- Replaced the one-dimensional partition menu with a GTK3 popover containing a
+  four-column grid. Additional units continue on the next row in groups of four.
+- Kept drive-harddisk as the standard icon-theme name for the permanent button.
+- Added or updated josejp2424 attribution comments in every modified block.
+
+ROX-Filer 2.12 GTK3 r10 - 2026-07-26
+-------------------------------------------
+- Fixed the partition toolbar build failure caused by drives.h including
+  global.h a second time while compiling drives.c.
+- Replaced that include with a forward declaration of FilerWindow, preventing
+  duplicate enum and typedef declarations such as MINI_NONE and TYPE_FILE.
+- Kept drive-harddisk as the standard system icon for the permanent partition
+  button, with the existing symbolic theme fallback.
+
+ROX-Filer 2.12 GTK3 r9 - 2026-07-26
+------------------------------------------
+- Added a permanent Partitions button to the filer toolbar. It cannot be
+  disabled through toolbar customisation.
+- Reused the EssoraWM drive-detection approach to list real internal and
+  removable partitions while filtering loop, Puppy runtime, swap and EFI
+  technical volumes. Added a compatible lsblk fallback for older Puppy builds.
+- Added mount-and-open behaviour: Puppy/root uses /bin/mount under /mnt and
+  regular users can fall back to udisksctl. Mounted partitions open in the
+  current ROX-Filer window.
+- Set 640x400 as the minimum size for every normal ROX-Filer window and dialog,
+  excluding panels, pinboards, menus, tooltips and desktop surfaces.
+- Changed new filer windows and Preferences to 640x400.
+- Removed the Dirs/Files-only toolbar filter that could accidentally hide
+  tar.gz, AppImage, scripts and other normal files.
+- Made directories remain first for every sort criterion, including descending
+  order and both icon and detailed views.
+- Added complete translations for the new partition interface strings in
+  Arabic, Catalan, German, Spanish, French, Italian, Portuguese, Japanese,
+  Hungarian, Russian, Simplified Chinese and Traditional Chinese.
+- Marked every new or modified block with josejp2424 attribution comments.
+- Added the GPLv3 text as LICENSE and documented this modified GTK3 release as
+  GPL-3.0-or-later while retaining all original upstream notices.
+
+ROX-Filer 2.12 GTK3 r8 - 2026-07-25
+------------------------------------------
+- Added consistent source attribution comments to GTK3 port blocks and new
+  features using "Agregado por josejp2424" and "Modificado por josejp2424".
+- Added file-level attribution notices only to files containing GTK3 port
+  changes, while preserving the original copyright and GPL notices.
+- Marked the action completion protocol, terminal integration, native About
+  dialog, 600x400 geometry, scrollable Options window and icon-theme support.
+- Added syntax-appropriate attribution comments to shell, Autoconf, Makefile,
+  XML, CSS and requested translation catalogues.
+
+ROX-Filer 2.12 GTK3 r7 - 2026-07-25
+------------------------------------------
+- Set the Options window initial geometry to 600x400 pixels.
+- Added independent scrolling to every Options page so large sections no
+  longer force the dialog to span almost the full monitor width.
+- Added a compact scrollable section tree on the left side of Options.
+- Removed the Help button from the main filer toolbar, including its callback
+  and its entry in the toolbar customisation list.
+
+ROX-Filer 2.12 GTK3 - source revision r6
+
+- Replaced the historical images/application.png, dirs.png, iconified.png, mount, mounted, select, details, xattr and symlink resources with icons from the active GTK3 icon theme.
+- Kept only images/rox-show-hidden.png as a fallback when the current theme does not provide view-hidden-files.
+- Added compatibility aliases for historical ROX image names and symbolic icon variants.
+- Removed Help, Show Help Files and Manual from filer, desktop-icon and AppDir contextual menus.
+- Kept the native About ROX-Filer dialog as a direct contextual entry.
+- Retained the real 600 x 400 initial filer geometry and terminal integration from revision r5.
+
+ROX-Filer 2.12 GTK3 - CHANGELOG
+=================================
+
+Version 2.12 GTK3 (2026-07-25)
+-------------------------------
+
+Project and credits
+* Based on ROX-Filer 2.11 by Thomas Leonard and the ROX Desktop contributors.
+* Original licence retained: GNU General Public License, version 2 or later.
+* GTK3 port, compatibility work and new features by josejp2424.
+* This GTK3 version is maintained by josejp2424.
+
+GTK3 port
+* Revision r3 attempted to set a 400 x 400 default-size hint, but the initial GTK3 auto-resizer could still overwrite it before mapping.
+* Revision r4 replaced that incomplete approach with a real post-map 500 x 500 resize.
+* Revision r5 changes the standard post-map geometry to 600 x 400 pixels.
+* Saved per-directory window geometry continues to override the standard size.
+* The 600 x 400 value is only an initial size and does not restrict manual resizing.
+* Ported the filer interface from GTK2-era APIs to GTK3 public APIs.
+* Reworked collection drawing with Cairo and a GTK3 GtkDrawingArea.
+* Restored pointer input, selection, double-click, drag and context menus.
+* Reworked scrolling so Collection, GtkViewport and the scrollbar share a valid GtkAdjustment.
+* Removed fixed interface colours and allowed the active GTK3 theme to style filer views.
+* The system theme is obtained normally by GTK3, including ~/.config/gtk-3.0/settings.ini.
+* Updated menu, icon, toolbar, dialog, grid, clipboard and window APIs for GTK3.
+* Kept X11-specific ROX desktop, pinboard and panel behaviour through public GDK-X11 APIs.
+
+File operations
+* Added an explicit operation-complete protocol message between action child processes and the GTK interface.
+* Action windows no longer depend only on a pipe hang-up notification to close.
+* Fixed the GTK3 GIO pipe watcher when G_IO_IN and G_IO_HUP arrive together.
+* Buffered child messages are now drained before the watch is removed, so the final completion message is not lost.
+* Fixed copy, overwrite and recursive-delete dialogs remaining open after the filesystem operation had completed.
+* Added safe G_IO_HUP, G_IO_ERR and G_IO_NVAL fallback handling after pending input has been consumed.
+* Retained the existing error report window when an operation has real errors.
+
+Terminal integration
+* Added "Open Terminal Here" to the selected-item context menu; it is enabled for exactly one selected folder.
+* F4 and the Window menu also open inside a selected folder, otherwise they use the current filer directory.
+* Added "Run in Terminal" for executable binaries, executable scripts, .sh files, .py/.pyw files and AppImages.
+* Executable items are launched directly, shell scripts use /bin/sh and Python scripts use python3.
+* AppImages without execute permission show a translated warning and are never modified silently.
+* The configured terminal command is parsed safely and receives separate arguments through -e.
+* The terminal remains open after completion until RETURN is pressed.
+* Both context entries use the standard utilities-terminal icon from the active icon theme.
+
+Icon-theme integration
+* Toolbar, menu, mount, symlink, extended-attribute, AppDir, directory and iconified-window graphics now come from the active GTK3 icon theme.
+* Historical bundled resources map to folder, application-x-executable, view-list, edit-select-all, drive-harddisk, media-eject, document-properties and emblem-symbolic-link.
+* Symbolic variants are selected automatically when a theme does not provide the regular icon name.
+* view-hidden-files is used when available; images/rox-show-hidden.png is the only retained compatibility image.
+* Removed the other nine obsolete PNG resources from ROX-Filer/images.
+
+Context menus
+* Removed the Help branch, Show Help Files and Manual from the main filer context menu.
+* Removed Show Help Files and Manual from pinboard and panel icon context menus.
+* Removed the automatic Help item from application-directory contextual menus.
+* Kept About ROX-Filer as a direct entry backed by the native GtkAboutDialog.
+* The Help directory remains in the source because it contains the original manual and GPL licence text.
+
+Internationalisation
+* Preserved the original translations for German, Spanish, French, Italian, Portuguese, Japanese, Hungarian, Russian and Chinese.
+* Added Catalan and Arabic catalogues for the principal interface, menus and file-operation dialogs.
+* All terminal integration labels, errors and completion text are translated in every requested catalogue.
+* Bundled compiled message catalogues so translations work without development tools.
+* The build script refreshes the selected catalogues when msgfmt and iconv are available.
+* Locale detection now respects LANGUAGE, LC_ALL, LC_MESSAGES and LANG.
+
+About dialog and metadata
+* Version displayed as ROX-Filer 2.12 GTK3.
+* Replaced the external AppInfo-based About window with a native GtkAboutDialog in the source.
+* Moved About ROX-Filer out of the Help submenu.
+* Preserved the original author, contributors and GPL licence information.
+* Added josejp2424 as GTK3 port author, new-feature contributor and maintainer of this version.
+
+Source cleanup
+* Removed the individual STEP, STATUS, compile-fix and verification documents.
+* Consolidated the port history into this single CHANGELOG file.
+
+2026-07-27  josejp2424
+
+	* Modificado el arranque para que el binario ROX-Filer pueda ejecutarse
+	  directamente sin depender de la variable APP_DIR definida por AppRun.
+	* Corregida la ayuda para documentar el uso directo de
+	  `ROX-Filer --desktop`.
+	* Confirmado el procesamiento de la opción larga --desktop en main.c.
+
+2026-07-28  josejp2424
+
+	* Agregada la acción nativa "Copy to Backgrounds..." al menú contextual
+	  de imágenes JPEG, PNG y SVG. Ya no requiere el script SendTo externo.
+	* La copia se realiza en /usr/share/backgrounds, pregunta antes de
+	  reemplazar un archivo existente y ofrece aplicar la imagen como fondo.
+	* ROX Desktop guarda el wallpaper en desktop.conf y vigila los cambios de
+	  configuración para actualizar el fondo sin reiniciar el escritorio.
+	* Modificada la configuración nueva para usar la ubicación tradicional:
+	  ~/.config/rox.sourceforge.net/ROX-Filer/.
+	* Actualizados los catálogos PO y MO de árabe, catalán, alemán, español,
+	  francés, húngaro, italiano, japonés, portugués, ruso y chino.
+
+ROX-Filer 2.12 GTK3 - ROX Desktop r25 (2026)
+------------------------------------------------
+* Added a visible desktop context menu with a native GTK3 wallpaper chooser.
+* ROX Desktop now lists mounted and unmounted partitions using the same
+  lsblk/sysfs model as the Partitions GUI, so it does not depend on a GVfs or
+  UDisks volume-monitor backend.
+* Added periodic drive-change detection and immediate GVolumeMonitor updates.
+* Added standard themed icons for optical, USB, SD/MMC, SSD/NVMe, network and
+  internal storage, shared by ROX Desktop and the Partitions GUI.
+* Restricted Eject to optical drives; USB storage uses Mount/Unmount.
+* Moved the hidden-drive list to
+  ~/.config/rox.sourceforge.net/ROX-Filer/hidden-drives.
+* Reorganized --help into current file-manager, ROX Desktop and legacy
+  compatibility sections; updated project and maintainer information.
