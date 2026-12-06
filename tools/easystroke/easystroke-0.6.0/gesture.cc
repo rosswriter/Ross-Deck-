@@ -70,6 +70,10 @@ template<class Archive> void Stroke::load(Archive & ar, const unsigned int versi
 	ar & modifiers;
 }
 
+// Newer Boost no longer instantiates these through BOOST_CLASS_EXPORT alone: the archives used are named outright
+template void Stroke::save<boost::archive::text_oarchive>(boost::archive::text_oarchive &, const unsigned int) const;
+template void Stroke::load<boost::archive::text_iarchive>(boost::archive::text_iarchive &, const unsigned int);
+
 Stroke::Stroke(PreStroke &ps, int trigger_, int button_, unsigned int modifiers_, bool timeout_) : trigger(trigger_), button(button_), modifiers(modifiers_), timeout(timeout_) {
 	if (ps.valid()) {
 		stroke_t *s = stroke_alloc(ps.size());

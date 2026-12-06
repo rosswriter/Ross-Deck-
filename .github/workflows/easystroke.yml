@@ -1,0 +1,106 @@
+# Easystroke (Thomas Jaeger's X11 mouse, pen and touch gestures, ISC licence), the source in tools/easystroke with
+# the changes it needs to build today, packaged for Debian 13 and Ubuntu 26.04 (the Linux inside RossDesk), ARM64 and
+# AMD64. Each package is built on its own system, then installed on a clean one and started on a virtual X screen
+# before it is published, as the release "easystroke" of this repository.
+
+name: Easystroke packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/easystroke.yml
+      - tools/easystroke/**
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ['debian:13', 'ubuntu:26.04']
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.system }}
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential pkg-config dpkg-dev gettext intltool help2man ca-certificates git \
+            libgtkmm-3.0-dev libdbus-glib-1-dev libboost-serialization-dev \
+            libx11-dev libxext-dev libxi-dev libxfixes-dev libxtst-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Build the package
+        run: tools/easystroke/build-deb.sh
+
+      - name: Check the package
+        run: |
+          f=$(ls tools/easystroke/output/*.deb)
+          dpkg-deb --info "$f" | sed -n '/Package:/,/Homepage:/p'
+          ! dpkg-deb -f "$f" Depends | grep -q boost
+          mkdir -p built && cp "$f" built/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: easystroke-${{ strategy.job-index }}
+          path: built/*.deb
+          if-no-files-found: error
+
+  test:
+    needs: deb
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ['debian:13', 'ubuntu:26.04']
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.system }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Install on a clean system and start it on a virtual X screen
+        run: |
+          . /etc/os-release
+          case $ID in debian) system="debian${VERSION_ID}" ;; ubuntu) system="ubuntu${VERSION_ID}" ;; esac
+          arch=$(dpkg --print-architecture)
+          f=$(ls built/*/easystroke_*-1${system}_${arch}.deb)
+          echo "testing $f"
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "./$f" xvfb xauth dbus
+          easystroke --help | head -3
+          export HOME=$(mktemp -d)
+          set +e
+          xvfb-run -a dbus-run-session -- timeout 8 easystroke show
+          rc=$?
+          set -e
+          echo "easystroke ran until stopped: $rc (124 means still running after 8 s)"
+          [ "$rc" = 124 ]
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          cp built/*/*.deb .
+          sha256sum *.deb > SHA256SUMS
+          cat SHA256SUMS
+          tag=easystroke
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
+            --title "Easystroke 0.6.0 for Debian 13 and Ubuntu 26.04 (X11)" \
+            --notes "Easystroke 0.6.0 (github.com/thjaeger/easystroke, ISC licence), changed to build on current systems (tools/easystroke). X11 desktops only. Install with: sudo apt install ./easystroke_0.6.0-1debian13_amd64.deb (or the package for your system)."

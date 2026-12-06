@@ -18,7 +18,13 @@
 #include "main.h"
 #include "prefs.h"
 #include <X11/extensions/XTest.h>
-#include <xorg/xserver-properties.h>
+// The X server property names used here (from xorg/xserver-properties.h, which needs xserver-xorg-dev)
+#ifndef XI_PROP_XTEST_DEVICE
+#define XI_PROP_XTEST_DEVICE "XTEST Device"
+#endif
+#ifndef AXIS_LABEL_PROP_ABS_DISTANCE
+#define AXIS_LABEL_PROP_ABS_DISTANCE "Abs Distance"
+#endif
 #include <X11/cursorfont.h>
 #include <X11/Xutil.h>
 #include <glibmm/i18n.h>

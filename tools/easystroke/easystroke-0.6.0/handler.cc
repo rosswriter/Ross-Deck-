@@ -13,6 +13,7 @@
  * OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
  * CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
+#include <cmath>
 #include "handler.h"
 #include "main.h"
 #include "trace.h"
@@ -533,7 +534,8 @@ public:
 	virtual Grabber::State grab_mode() { return parent->grab_mode(); }
 };
 
-static inline float abs(float x) { return x > 0 ? x : -x; }
+
+using std::abs; // the float one (the file had its own, which now clashes with the standard library's)
 
 class AbstractScrollHandler : public Handler {
 	bool have_x, have_y;
