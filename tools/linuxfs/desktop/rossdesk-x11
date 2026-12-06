@@ -23,8 +23,11 @@ export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 CLUTTER_BACKEND=x
 export ELECTRON_OZONE_PLATFORM_HINT=x11
 # OpenGL on the X server is Mesa's software renderer, llvmpipe. The GPU path droiddeck-desktop may have chosen for
 # Wayland (zink, over Vulkan) can't draw through X here: Cinnamon got "ZINK: failed to choose pdev" and crashed.
+# On processors with SVE turned off (the app says so in DD_X11_GALLIUM) llvmpipe dies with "Illegal instruction";
+# softpipe, slower and without compiled code, works there.
 unset MESA_LOADER_DRIVER_OVERRIDE LIBGL_KOPPER_DRI2 LIBGL_KOPPER_DISABLE
-export GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
+export GALLIUM_DRIVER=${DD_X11_GALLIUM:-llvmpipe} LIBGL_ALWAYS_SOFTWARE=1
+echo "== rossdesk-x11: OpenGL with $GALLIUM_DRIVER"
 # Programs drawing with wgpu (Rust: ArtCraft Launcher) flicker on the X server through Vulkan; through OpenGL they don't
 export WGPU_BACKEND=gl
 unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND

@@ -740,6 +740,7 @@ class SessionService : Service() {
         guest.add("DD_LOGIN_USER=" + RossSignIn.user(this))
         guest.add("DD_DESKTOP_KIND=" + RossSignIn.desktop(this))
         guest.add("DD_X11_DPI=" + (RossSignIn.x11Dpi(this)?.toString() ?: ""))
+        guest.add("DD_X11_GALLIUM=" + if (com.droiddeck.launcher.runtime.LinuxRuntime.sveTurnedOff()) "softpipe" else "")
         // Detailed graphics logs: per-game logs and the guest's Vulkan summary (a GPU that is not
         // an Adreno, or Setup's switch), and graphics-report.txt for every session.
         if (GraphicsReport.detailed(this)) guest.add("DD_GAME_LOGS=1")

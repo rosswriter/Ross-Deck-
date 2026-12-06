@@ -307,7 +307,6 @@ public final class LinuxRuntime {
                 bind(cmd, fake.getPath() + ":" + entry[1]);
             }
         }
-        bindCpuinfoWithoutSve(cmd, fakeProc, extraBinds);
         if (unreadablePciDevice()) {
             bind(cmd, new File(root, "etc/droiddeck/empty").getPath() + ":/sys/bus/pci/devices");
         }
@@ -327,33 +326,21 @@ public final class LinuxRuntime {
     }
 
     /**
-     * RossDesk: on processors whose cores LLVM knows as SVE cores (Cortex-A510/A710/X2 and later) but whose kernel
-     * doesn't offer SVE to programs (Qualcomm's, among others), code that LLVM compiles "for this CPU" uses SVE and
-     * dies with SIGILL: Mesa's llvmpipe did, taking Cinnamon with it on a Lenovo TB390FU (SM8735). Linux there gets a
-     * /proc/cpuinfo naming those cores Cortex-A76, which LLVM compiles for without SVE; the features line, which
-     * LLVM also reads, is the real one.
+     * RossDesk: true on processors whose cores are of the SVE generation (Cortex-A510/A710/X2 and later) but whose
+     * kernel doesn't offer SVE to programs (Qualcomm's SM8735 on a Lenovo TB390FU, among others). There Mesa's
+     * llvmpipe, which the X11 desktops draw with, dies with SIGILL ("Illegal instruction"): Cinnamon did, even when
+     * Linux was shown an older core name. The X11 desktops use softpipe there instead (DD_X11_GALLIUM).
      */
-    static void bindCpuinfoWithoutSve(List<String> cmd, File fakeProc, List<String> extraBinds) {
-        if (extraBinds != null) for (String spec : extraBinds) if (spec.endsWith(":/proc/cpuinfo")) return;
-        String real;
+    public static boolean sveTurnedOff() {
         try {
-            real = new String(Files.readAllBytes(new File("/proc/cpuinfo").toPath()), StandardCharsets.US_ASCII);
+            String real = new String(Files.readAllBytes(new File("/proc/cpuinfo").toPath()), StandardCharsets.US_ASCII);
+            return cpuinfoWithoutSve(real) != null;
         } catch (IOException | RuntimeException e) {
-            return;
+            return false;
         }
-        String safe = cpuinfoWithoutSve(real);
-        if (safe == null) return;
-        File fake = new File(fakeProc, "cpuinfo");
-        try {
-            fakeProc.mkdirs();
-            Files.write(fake.toPath(), safe.getBytes(StandardCharsets.US_ASCII));
-        } catch (IOException e) {
-            return;
-        }
-        bind(cmd, fake.getPath() + ":/proc/cpuinfo");
     }
 
-    /** The cpuinfo to give Linux when SVE cores have SVE turned off, or null when the real one is safe. */
+    /** cpuinfo with the SVE-generation cores renamed Cortex-A76 when SVE is turned off, or null when it isn't. */
     static String cpuinfoWithoutSve(String real) {
         boolean sve = false;
         for (String line : real.split("\n")) {
