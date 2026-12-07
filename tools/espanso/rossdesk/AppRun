@@ -12,6 +12,9 @@ case "$1" in
         rm -rf /opt/espanso
         mkdir -p /opt/espanso
         cp -a "$HERE/." /opt/espanso/
+        # what an AppImage unpacks to is often root's alone: everyone may read and run it
+        chown -R root:root /opt/espanso
+        chmod -R u+rwX,go+rX,go-w /opt/espanso
         install -m 0755 "$HERE/usr/share/espanso-rossdesk/espanso.init" /etc/init.d/espanso
         touch /etc/default/espanso
         grep -v '^ESPANSO_BIN=' /etc/default/espanso > /etc/default/espanso.new || true
