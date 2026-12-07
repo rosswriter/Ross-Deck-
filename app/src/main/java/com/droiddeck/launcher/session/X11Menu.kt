@@ -152,13 +152,12 @@ object X11Menu {
     /**
      * Log Out or Quit to Android. The app now ends the desktop itself (build 55): Linux is first asked to log out the
      * way the desktop's own menu would (rossdesk-x11 looks for the request beside the Android clipboard file every
-     * second), so programs can close properly; if the desktop is still there [GRACE_MS] later, the session is
+     * second), so programs can close properly; if the desktop is still there 5 s later, the session is
      * stopped from here. Leaving only to Linux's check was unreliable: it was often missed, and the desktop simply
      * stayed. Where to go afterwards (sign-in or Android's home screen) is written where the session's end reads it,
      * so either way ends in the right place. Each step goes into the session log.
      */
     private fun leave(activity: Activity, where: String) {
-        val app = activity.applicationContext
         val dir = File(activity.filesDir, "session")
         note("${if (where == "android") "Quit to Android" else "Log Out"} chosen in RossDesk's menu")
         runCatching {
@@ -166,19 +165,13 @@ object X11Menu {
             File(dir, "rossdesk-leave").writeText(where + "\n")
             File(dir, "rossdesk-leave-request").writeText(where + "\n")
         }.onFailure { android.util.Log.w("RossDeskX11", "could not leave the request", it) }
-        val started = android.os.SystemClock.uptimeMillis()
-        val session = SessionState.sessionId
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            // gone already, or a new session started since: nothing to do
-            if (!SessionState.running || SessionState.sessionId != session) return@postDelayed
-            note("the desktop was still running ${(android.os.SystemClock.uptimeMillis() - started) / 1000} s later; ending the session from the app")
-            // the session's end reads it to choose sign-in or Android's home screen
-            runCatching { File(dir, "rossdesk-leave").writeText(where + "\n") }
-            SessionService.stop(app)
-        }, GRACE_MS)
+        android.widget.Toast.makeText(activity, if (where == "android") "Quitting to Android…" else "Logging out…",
+            android.widget.Toast.LENGTH_SHORT).show()
+        // keeps Linux awake to act on it, stops the X window being brought back while the desktop ends, and stops
+        // the session from the app if the desktop is still running 5 s later
+        X11Display.beginLeaving(activity)
     }
 
-    private const val GRACE_MS = 5_000L
 
     /** Into Android's log and the session log, so a session log shows how leaving went. */
     private fun note(message: String) {

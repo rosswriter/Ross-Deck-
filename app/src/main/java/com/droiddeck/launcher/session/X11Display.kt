@@ -52,6 +52,7 @@ object X11Display {
         main.postDelayed({
             if (leaving && SessionState.running && SessionState.sessionId == session) {
                 log("the desktop is still running ${LEAVE_GRACE_MS / 1000} s after the menu's choice; stopping the session")
+                runCatching { SessionState.logFile?.appendText("== RossDesk menu: the desktop was still running ${LEAVE_GRACE_MS / 1000} s later; ending the session from the app\n") }
                 SessionService.stop(app)
             }
         }, LEAVE_GRACE_MS)
