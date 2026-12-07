@@ -27,7 +27,7 @@ export ELECTRON_OZONE_PLATFORM_HINT=x11
 # softpipe, slower and without compiled code, works there.
 unset MESA_LOADER_DRIVER_OVERRIDE LIBGL_KOPPER_DRI2 LIBGL_KOPPER_DISABLE
 export GALLIUM_DRIVER=${DD_X11_GALLIUM:-llvmpipe} LIBGL_ALWAYS_SOFTWARE=1
-echo "== rossdesk-x11: OpenGL with $GALLIUM_DRIVER"
+echo "== rossdesk-x11: started at $(date +%H:%M:%S); OpenGL with $GALLIUM_DRIVER"
 # Programs drawing with wgpu (Rust: ArtCraft Launcher) flicker on the X server through Vulkan; through OpenGL they don't
 export WGPU_BACKEND=gl
 unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND
@@ -156,6 +156,26 @@ run_session() {
   return $status
 }
 
+# MATE's start-up, timed: when its window manager, panel, file manager (desktop icons) and settings daemon appear
+mate_timing() {
+  local start seen="" p now
+  start=$(date +%s%N)
+  echo "== rossdesk-x11: MATE timing: starting the session at $(date +%H:%M:%S)"
+  for _ in $(seq 1 120); do
+    for p in mate-settings-daemon marco mate-panel caja; do
+      case " $seen " in *" $p "*) continue ;; esac
+      if pgrep -u "$(id -u)" -f "(^|/)$p( |$)" >/dev/null 2>&1; then
+        now=$(date +%s%N)
+        echo "== rossdesk-x11: MATE timing: $p running after $(( (now - start) / 100000000 / 10 )).$(( (now - start) / 100000000 % 10 )) s"
+        seen="$seen $p"
+      fi
+    done
+    [ "$(echo $seen | wc -w)" -ge 4 ] && return 0
+    sleep 0.25
+  done
+  echo "== rossdesk-x11: MATE timing: after 30 s, running:$seen"
+}
+
 mark=$HOME/.local/share/rossdesk/$kind-set
 
 # The keyboard layout, the first time each desktop starts: from Android's language and region (en_GB: the UK
@@ -213,9 +233,17 @@ case $kind in
     set_keyboard
     set_text_size
     leave_watch & watcher=$!
-    run_session mate-session
+    mate_timing & timing=$!
+    # MATE's own account of its start-up phases and anything it waits for, timed, into the session log (to find
+    # what holds the black screen for 15-20 s); its other debug output is left out
+    run_session mate-session --debug 2> >(while IFS= read -r line; do
+        case $line in
+          *[Pp]hase*|*[Tt]imeout*|*timed\ out*|*[Ww]aiting*|*[Ff]ailed*|*[Uu]nable*|*not\ responding*|*register*)
+            printf '[mate-session %s] %s\n' "$(date +%H:%M:%S.%N | cut -c1-12)" "$line" >&2 ;;
+        esac
+      done)
     rc=$?
-    kill "$watcher" 2>/dev/null
+    kill "$watcher" "$timing" 2>/dev/null
     [ "$rc" = 0 ] || say "MATE stopped ($rc). The session log has the details." ;;
   xfce)
     export XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_DESKTOP=xubuntu DESKTOP_SESSION=xubuntu
