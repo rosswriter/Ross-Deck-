@@ -34,81 +34,21 @@ unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOS
 # Without proot, the desktop's parts run like its other programs
 export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar:cinnamon-session:cinnamon:nemo:nemo-desktop:csd-xsettings"
 echo "== rossdesk-x11: $kind on display $DISPLAY as $(id -un)"
-# ---- OpenGL on the Adreno GPU for the X11 desktops (as in Rossdeck-L) --------------------------------------------------
-# Mesa built for Linux on Android (github.com/lfdevs/mesa-for-android-container: Freedreno through KGSL, with
-# Termux:X11's DRI3 support, which the X server here is) is kept in the user's own folder, never over the system's
-# Mesa, and used only once a test on this tablet has drawn with it; otherwise the software renderer stays, as in
-# RossDesk. The first start downloads it in the background (software that time); the next start tests and uses it.
+# ---- OpenGL on the Adreno GPU for the X11 desktop -------------------------------------------------------------
+# The system's own Mesa draws on the GPU through zink (OpenGL over the Turnip Vulkan driver), and on an Adreno 825 it
+# does so on this X server: glxinfo there said "zink Vulkan 1.4 (Turnip Adreno (TM) 825)", accelerated. (A separate
+# Freedreno/KGSL build can't: it needs DRI3, which this X server doesn't offer, and the system's libGL never loads it.)
+# Used only once a test on this tablet has drawn a window with it; otherwise the software renderer stays.
 # ~/.config/rossdesk/gpu-off turns it off; deleting ~/.local/share/rossdesk/gpu tests it again.
-gpu_home=$HOME/.local/lib/rossdesk-gpu
 gpu_state=$HOME/.local/share/rossdesk/gpu
-gpu_libs() { find "$gpu_home/root" -name 'libGLX_mesa.so.0' -printf '%h\n' 2>/dev/null | head -1; }
-
-gpu_install() {
-  # newest standard release (not turnip-only) with a package for this system
-  . /etc/os-release
-  local want="${ID}_${VERSION_CODENAME}_arm64"
-  echo "== rossdesk-x11: GPU: fetching the Adreno driver for $want"
-  local url
-  url=$(python3 -I - "$want" <<'PY'
-import json, sys, urllib.request
-want = sys.argv[1]
-req = urllib.request.Request("https://api.github.com/repos/lfdevs/mesa-for-android-container/releases?per_page=30",
-                             headers={"Accept": "application/vnd.github+json", "User-Agent": "rossdesk"})
-for r in json.load(urllib.request.urlopen(req, timeout=30)):
-    # only the standard builds ("mesa-..."): not "turnip-" (Vulkan only) nor "panvk-" (Mali GPUs)
-    if r.get("draft") or not r["tag_name"].startswith("mesa-"):
-        continue
-    for a in r.get("assets", []):
-        n = a["name"]
-        if n.endswith(want + ".tar.gz") and not n.startswith("turnip"):
-            print(r["tag_name"], a["browser_download_url"]); sys.exit(0)
-sys.exit(1)
-PY
-) || { echo "== rossdesk-x11: GPU: no driver package found for $want"; return 1; }
-  local tag=${url%% *} link=${url#* }
-  local tmp="$gpu_home.new"
-  rm -rf "$tmp"; mkdir -p "$tmp/root"
-  if ! curl -fsSL --retry 2 -o "$tmp/pkg.tar.gz" "$link" 2>/dev/null &&
-     ! python3 -I -c 'import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$link" "$tmp/pkg.tar.gz"; then
-    echo "== rossdesk-x11: GPU: download failed"; rm -rf "$tmp"; return 1
-  fi
-  tar -xzf "$tmp/pkg.tar.gz" -C "$tmp/root" 2>/dev/null || { echo "== rossdesk-x11: GPU: unpacking failed"; rm -rf "$tmp"; return 1; }
-  rm -f "$tmp/pkg.tar.gz"
-  echo "$tag" > "$tmp/version"
-  rm -rf "$gpu_home"; mv "$tmp" "$gpu_home"
-  echo "== rossdesk-x11: GPU: driver $tag ready; used from the next start, once tested"
-}
-
-# The environment that points OpenGL (and Vulkan) at the driver in gpu_home
-gpu_env() {
-  local libs; libs=$(gpu_libs) || return 1
-  [ -n "$libs" ] || return 1
-  local dri; dri=$(find "$gpu_home/root" -type d -name dri -path '*/lib/*' 2>/dev/null | head -1)
-  local env=(LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" MESA_LOADER_DRIVER_OVERRIDE=kgsl TU_DEBUG=noconform)
-  [ -n "$dri" ] && env+=(LIBGL_DRIVERS_PATH="$dri")
-  [ -d "$libs/gbm" ] && env+=(GBM_BACKENDS_PATH="$libs/gbm")
-  # their library paths in the vendor files are the system's: copies that point into gpu_home
-  local egl icd
-  egl=$(find "$gpu_home/root" -path '*glvnd/egl_vendor.d/*mesa*.json' 2>/dev/null | head -1)
-  if [ -n "$egl" ]; then
-    sed "s#\"library_path\" *: *\"[^\"]*/\\?\(libEGL_mesa[^\"]*\)\"#\"library_path\": \"$libs/\\1\"#" "$egl" > "$gpu_home/egl.json"
-    env+=(__EGL_VENDOR_LIBRARY_FILENAMES="$gpu_home/egl.json")
-  fi
-  icd=$(find "$gpu_home/root" -path '*vulkan/icd.d/freedreno*.json' 2>/dev/null | head -1)
-  if [ -n "$icd" ]; then
-    sed "s#\"library_path\" *: *\"[^\"]*/\(libvulkan_freedreno[^\"]*\)\"#\"library_path\": \"$libs/\\1\"#" "$icd" > "$gpu_home/icd.json"
-    env+=(VK_ICD_FILENAMES="$gpu_home/icd.json")
-  fi
-  printf '%s\n' "${env[@]}"
-}
+gpu_env() { printf '%s\n' MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink; }
+gpu_version() { echo "zink-$(dpkg-query -W -f '${Version}' libgl1-mesa-dri 2>/dev/null || echo unknown)"; }
 
 # Draws in a window with it, on this X server, and says who drew (a crash or a hang counts as no)
 gpu_test() {
-  local -a env; mapfile -t env < <(gpu_env) || return 1
-  [ ${#env[@]} -gt 0 ] || return 1
+  local -a env; mapfile -t env < <(gpu_env)
   local out
-  out=$(env -u LIBGL_ALWAYS_SOFTWARE -u GALLIUM_DRIVER "${env[@]}" timeout 25 python3 -I - <<'PY' 2>&1
+  out=$(env -u LIBGL_ALWAYS_SOFTWARE "${env[@]}" timeout 25 python3 -I - <<'PY' 2>&1
 import ctypes, sys
 X = ctypes.CDLL("libX11.so.6"); GL = ctypes.CDLL("libGL.so.1")
 X.XOpenDisplay.restype = ctypes.c_void_p
@@ -162,35 +102,30 @@ PY
   echo "== rossdesk-x11: GPU test ($rc): $(echo "$out" | tail -1)"
   [ $rc = 0 ] || return 1
   case $out in
-    *llvmpipe*|*softpipe*|*Software*|*zink*) return 1 ;;
-    *Adreno*|*FD*|*freedreno*) return 0 ;;
+    *llvmpipe*|*softpipe*|*Software*) return 1 ;;
+    *zink*Turnip*|*zink*Adreno*) return 0 ;;
   esac
   return 1
 }
 
 gpu_setup() {
   [ "$(uname -m)" = aarch64 ] || return 0
+  # the earlier route's downloaded driver (never used: see above), cleared away
+  rm -rf "$HOME/.local/lib/rossdesk-gpu" "$HOME/.local/lib/rossdesk-gpu.new"
   [ -e "$HOME/.config/rossdesk/gpu-off" ] && { echo "== rossdesk-x11: GPU: turned off (~/.config/rossdesk/gpu-off)"; return 0; }
   [ -e /dev/kgsl-3d0 ] || { echo "== rossdesk-x11: GPU: no Adreno device here; software rendering"; return 0; }
   mkdir -p "${gpu_state%/*}"
-  # a driver that isn't a standard build (an earlier version could fetch the Mali one): fetched again
-  case $(cat "$gpu_home/version" 2>/dev/null) in mesa-*) ;; *) rm -rf "$gpu_home" ;; esac
-  if [ ! -s "$gpu_home/version" ]; then
-    ( gpu_install >> "${DD_DEBUG_DIR:-/tmp}/rossdesk-gpu.log" 2>&1 ) &
-    echo "== rossdesk-x11: GPU: driver downloading in the background; software rendering this time"
-    return 0
-  fi
-  local ver; ver=$(cat "$gpu_home/version")
+  local ver; ver=$(gpu_version)
   if [ "$(head -1 "$gpu_state" 2>/dev/null)" != "ok $ver" ] && [ "$(head -1 "$gpu_state" 2>/dev/null)" != "no $ver" ]; then
     if gpu_test; then echo "ok $ver" > "$gpu_state"; else echo "no $ver" > "$gpu_state"; fi
   fi
   if [ "$(head -1 "$gpu_state")" = "ok $ver" ]; then
     local line
     while IFS= read -r line; do export "$line"; done < <(gpu_env)
-    unset LIBGL_ALWAYS_SOFTWARE GALLIUM_DRIVER
-    echo "== rossdesk-x11: GPU: OpenGL on the Adreno ($ver)"
+    unset LIBGL_ALWAYS_SOFTWARE
+    echo "== rossdesk-x11: GPU: OpenGL on the Adreno, through zink ($ver)"
   else
-    echo "== rossdesk-x11: GPU: the driver ($ver) didn't pass the test here; software rendering ($GALLIUM_DRIVER)"
+    echo "== rossdesk-x11: GPU: zink ($ver) didn't pass the test here; software rendering ($GALLIUM_DRIVER)"
   fi
 }
 
