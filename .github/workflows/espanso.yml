@@ -89,7 +89,14 @@ jobs:
           Xvfb :0 -screen 0 1280x800x24 +extension RECORD +extension XTEST >/dev/null 2>&1 &
           sleep 2
           export ESPANSO_USER=tester
-          /etc/init.d/espanso start
+          if ! /etc/init.d/espanso start; then
+            echo "--- start failed; espanso's own log and processes:"
+            find /home/tester /tmp -name 'espanso*.log' 2>/dev/null | while read -r l; do echo "== $l"; tail -40 "$l"; done
+            ps -ef | grep -i [e]spanso || true
+            echo "--- the daemon in the foreground, for 8 s:"
+            su tester -c "env DISPLAY=:0 HOME=/home/tester timeout 8 espanso daemon" 2>&1 | tail -40 || true
+            false
+          fi
           sleep 6
           /etc/init.d/espanso status | tee status.txt
           grep -qi "running" status.txt
