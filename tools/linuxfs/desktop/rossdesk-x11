@@ -56,7 +56,8 @@ want = sys.argv[1]
 req = urllib.request.Request("https://api.github.com/repos/lfdevs/mesa-for-android-container/releases?per_page=30",
                              headers={"Accept": "application/vnd.github+json", "User-Agent": "rossdesk"})
 for r in json.load(urllib.request.urlopen(req, timeout=30)):
-    if r.get("draft") or r["tag_name"].startswith("turnip"):
+    # only the standard builds ("mesa-..."): not "turnip-" (Vulkan only) nor "panvk-" (Mali GPUs)
+    if r.get("draft") or not r["tag_name"].startswith("mesa-"):
         continue
     for a in r.get("assets", []):
         n = a["name"]
@@ -172,6 +173,8 @@ gpu_setup() {
   [ -e "$HOME/.config/rossdesk/gpu-off" ] && { echo "== rossdesk-x11: GPU: turned off (~/.config/rossdesk/gpu-off)"; return 0; }
   [ -e /dev/kgsl-3d0 ] || { echo "== rossdesk-x11: GPU: no Adreno device here; software rendering"; return 0; }
   mkdir -p "${gpu_state%/*}"
+  # a driver that isn't a standard build (an earlier version could fetch the Mali one): fetched again
+  case $(cat "$gpu_home/version" 2>/dev/null) in mesa-*) ;; *) rm -rf "$gpu_home" ;; esac
   if [ ! -s "$gpu_home/version" ]; then
     ( gpu_install >> "${DD_DEBUG_DIR:-/tmp}/rossdesk-gpu.log" 2>&1 ) &
     echo "== rossdesk-x11: GPU: driver downloading in the background; software rendering this time"
