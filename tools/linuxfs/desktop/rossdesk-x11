@@ -232,6 +232,23 @@ case $kind in
     fi
     set_keyboard
     set_text_size
+    # MATE's settings service asks for the notification service while MATE starts. Started through the session
+    # bus, it was never answered here: MATE's first start-up stage then waited out the bus's 25 s limit, which was
+    # the black screen. MATE's own notification daemon is started first, so the name is already there.
+    notifier=
+    for nd in /usr/libexec/mate-notification-daemon/mate-notification-daemon /usr/lib/mate-notification-daemon/mate-notification-daemon \
+              /usr/libexec/mate-notification-daemon /usr/lib/aarch64-linux-gnu/mate-notification-daemon/mate-notification-daemon \
+              /usr/lib/x86_64-linux-gnu/mate-notification-daemon/mate-notification-daemon; do
+      [ -x "$nd" ] && [ ! -d "$nd" ] && { notifier=$nd; break; }
+    done
+    if [ -n "$notifier" ]; then
+      echo "== rossdesk-x11: starting MATE's notification daemon ($notifier)"
+      "$notifier" >/dev/null 2>&1 &
+    else
+      echo "== rossdesk-x11: no MATE notification daemon; the notification services Linux has:"
+      ls /usr/share/dbus-1/services/ 2>/dev/null | grep -i notif | sed 's/^/    /'
+      grep -l "org.freedesktop.Notifications" /usr/share/dbus-1/services/*.service 2>/dev/null | sed 's/^/    for the name: /'
+    fi
     leave_watch & watcher=$!
     mate_timing & timing=$!
     # MATE's own account of its start-up phases and anything it waits for, timed, into the session log (to find
