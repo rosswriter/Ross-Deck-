@@ -27,7 +27,37 @@ object X11Display {
 
     internal fun setActive(on: Boolean) {
         active = on
+        leaving = false
     }
+
+    /** True from the menu's Log Out or Quit to Android until the session stops: the X window isn't brought back. */
+    @Volatile
+    var leaving = false
+        private set
+
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /**
+     * Log Out or Quit to Android was chosen. Linux is kept awake to act on it, the X window is no longer brought
+     * forward (the session's window, coming to the front as the desktop ends, would otherwise reopen it and leave you
+     * in the desktop), and a desktop still running a few seconds later is stopped from here.
+     */
+    fun beginLeaving(context: Context) {
+        val app = context.applicationContext
+        val session = SessionState.sessionId
+        leaving = true
+        log("leaving the desktop (menu)")
+        wake(app)
+        main.postDelayed({ if (leaving) wake(app) }, 1000)
+        main.postDelayed({
+            if (leaving && SessionState.running && SessionState.sessionId == session) {
+                log("the desktop is still running ${LEAVE_GRACE_MS / 1000} s after the menu's choice; stopping the session")
+                SessionService.stop(app)
+            }
+        }, LEAVE_GRACE_MS)
+    }
+
+    private const val LEAVE_GRACE_MS = 5000L
 
     /** The X window while it is open. */
     @Volatile
@@ -48,7 +78,7 @@ object X11Display {
     /** Brings the X window forward (it is a task of its own). */
     @JvmStatic
     fun open(context: Context) {
-        if (!active) return
+        if (!active || leaving) return
         runCatching {
             context.startActivity(
                 Intent(context, com.termux.x11.MainActivity::class.java)

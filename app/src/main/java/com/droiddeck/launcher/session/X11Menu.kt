@@ -156,7 +156,12 @@ object X11Menu {
     private fun leave(activity: Activity, where: String) {
         runCatching {
             File(activity.filesDir, "session").mkdirs()
+            // the choice itself, for when the session is stopped from the app before Linux writes it
+            File(activity.filesDir, "session/rossdesk-leave").writeText(where + "\n")
             File(activity.filesDir, "session/rossdesk-leave-request").writeText(where + "\n")
         }.onFailure { android.util.Log.w("RossDeskX11", "could not ask the desktop to leave", it) }
+        android.widget.Toast.makeText(activity, if (where == "android") "Quitting to Android…" else "Logging out…",
+            android.widget.Toast.LENGTH_SHORT).show()
+        X11Display.beginLeaving(activity)
     }
 }
