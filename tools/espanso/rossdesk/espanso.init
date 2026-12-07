@@ -1,0 +1,107 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          espanso
+# Required-Start:    $local_fs
+# Required-Stop:     $local_fs
+# Default-Start:
+# Default-Stop:
+# Short-Description: Espanso text expander (X11), for systems without systemd
+# Description:       Runs espanso for the desktop user, on the X11 display. Commands: start, stop, restart, status,
+#                    register (start with every X11 desktop session), unregister.
+### END INIT INFO
+#
+# Espanso normally runs as a systemd user service; RossDesk's Linux (and other systems in containers) has no
+# systemd, so this script starts it "unmanaged", as the desktop's own user (never as root, which would use root's
+# configuration and couldn't reach your desktop). Settings, optional: /etc/default/espanso
+#   ESPANSO_USER=jacob          whose espanso (default: the user who ran sudo, else the X display's owner)
+#   ESPANSO_DISPLAY=:0          the X display (default :0)
+#   ESPANSO_BIN=/usr/bin/espanso  the program (set by the AppImage's install-service to the AppImage itself)
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ESPANSO_BIN=${ESPANSO_BIN:-/usr/bin/espanso}
+ESPANSO_DISPLAY=${ESPANSO_DISPLAY:-:0}
+ESPANSO_USER=${ESPANSO_USER:-}
+[ -r /etc/default/espanso ] && . /etc/default/espanso
+AUTOSTART=/etc/xdg/autostart/espanso-x11.desktop
+
+say() { echo "espanso: $*"; }
+
+find_user() {
+    [ -n "$ESPANSO_USER" ] && { echo "$ESPANSO_USER"; return; }
+    if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != root ]; then echo "$SUDO_USER"; return; fi
+    if [ "$(id -u)" != 0 ]; then id -un; return; fi
+    n=${ESPANSO_DISPLAY#:}; n=${n%%.*}
+    owner=$(stat -c %U "/tmp/.X11-unix/X$n" 2>/dev/null)
+    if [ -n "$owner" ] && [ "$owner" != root ] && [ "$owner" != UNKNOWN ]; then echo "$owner"; return; fi
+    awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ { print $1; exit }' /etc/passwd
+}
+
+# runs a command as the desktop user, with that user's home and the X display
+as_user() {
+    u=$(find_user)
+    if [ -z "$u" ]; then say "no desktop user found; set ESPANSO_USER in /etc/default/espanso"; exit 1; fi
+    home=$(getent passwd "$u" | cut -d: -f6)
+    uid=$(id -u "$u" 2>/dev/null) || { say "no user called $u"; exit 1; }
+    set -- env HOME="$home" USER="$u" LOGNAME="$u" DISPLAY="$ESPANSO_DISPLAY" "$@"
+    [ -f "$home/.Xauthority" ] && set -- env XAUTHORITY="$home/.Xauthority" "$@"
+    [ -d "/run/user/$uid" ] && set -- env XDG_RUNTIME_DIR="/run/user/$uid" "$@"
+    if [ "$(id -u)" = "$uid" ]; then
+        "$@"
+    elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "$u" -- "$@"
+    else
+        su -s /bin/sh "$u" -c "$(printf '%s ' "$@")"
+    fi
+}
+
+check_bin() {
+    [ -x "$ESPANSO_BIN" ] || { say "can't find the program ($ESPANSO_BIN)"; exit 1; }
+}
+
+case "$1" in
+    start)
+        check_bin
+        say "starting for $(find_user) on display $ESPANSO_DISPLAY"
+        as_user "$ESPANSO_BIN" service start --unmanaged
+        ;;
+    stop)
+        check_bin
+        say "stopping"
+        as_user "$ESPANSO_BIN" service stop
+        ;;
+    restart|force-reload)
+        check_bin
+        as_user "$ESPANSO_BIN" service stop >/dev/null 2>&1
+        sleep 1
+        as_user "$ESPANSO_BIN" service start --unmanaged
+        ;;
+    status)
+        check_bin
+        as_user "$ESPANSO_BIN" status
+        ;;
+    register)
+        [ "$(id -u)" = 0 ] || { say "register needs sudo"; exit 1; }
+        check_bin
+        mkdir -p "$(dirname "$AUTOSTART")"
+        cat > "$AUTOSTART" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Espanso
+Comment=Text expander (X11 desktops only)
+Exec=sh -c '[ -n "\$WAYLAND_DISPLAY" ] || [ "\$XDG_SESSION_TYPE" = wayland ] || exec "$ESPANSO_BIN" service start --unmanaged'
+Icon=espanso
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+DESKTOP
+        say "registered: espanso starts with every X11 desktop session ($AUTOSTART)"
+        ;;
+    unregister)
+        [ "$(id -u)" = 0 ] || { say "unregister needs sudo"; exit 1; }
+        rm -f "$AUTOSTART"
+        say "unregistered: espanso no longer starts with the desktop"
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status|register|unregister}"
+        exit 2
+        ;;
+esac

@@ -1,0 +1,38 @@
+#!/bin/sh
+# Espanso AppImage (X11, arm64) for RossDesk and other Debian-based systems. Runs espanso, or:
+#   sudo ./Espanso-x11-arm64.AppImage --appimage-extract-and-run install-service
+#     copies espanso to /opt/espanso, adds /usr/local/bin/espanso and /etc/init.d/espanso
+#     (start, stop, restart, status, register, unregister). --appimage-extract-and-run is needed where FUSE
+#     isn't available, as in RossDesk; elsewhere it does no harm.
+#   sudo ./Espanso-x11-arm64.AppImage --appimage-extract-and-run uninstall-service
+HERE=$(dirname "$(readlink -f "$0")")
+case "$1" in
+    install-service)
+        [ "$(id -u)" = 0 ] || { echo "install-service needs sudo"; exit 1; }
+        rm -rf /opt/espanso
+        mkdir -p /opt/espanso
+        cp -a "$HERE/." /opt/espanso/
+        install -m 0755 "$HERE/usr/share/espanso-rossdesk/espanso.init" /etc/init.d/espanso
+        touch /etc/default/espanso
+        grep -v '^ESPANSO_BIN=' /etc/default/espanso > /etc/default/espanso.new || true
+        echo 'ESPANSO_BIN=/opt/espanso/usr/bin/espanso' >> /etc/default/espanso.new
+        mv /etc/default/espanso.new /etc/default/espanso
+        mkdir -p /usr/local/bin
+        ln -sf /opt/espanso/usr/bin/espanso /usr/local/bin/espanso
+        echo "espanso installed in /opt/espanso"
+        echo "  start it:                   sudo /etc/init.d/espanso start"
+        echo "  start with every desktop:   sudo /etc/init.d/espanso register"
+        ;;
+    uninstall-service)
+        [ "$(id -u)" = 0 ] || { echo "uninstall-service needs sudo"; exit 1; }
+        [ -x /etc/init.d/espanso ] && /etc/init.d/espanso stop >/dev/null 2>&1
+        [ -x /etc/init.d/espanso ] && /etc/init.d/espanso unregister >/dev/null 2>&1
+        rm -rf /opt/espanso /etc/init.d/espanso
+        [ "$(readlink /usr/local/bin/espanso)" = /opt/espanso/usr/bin/espanso ] && rm -f /usr/local/bin/espanso
+        sed -i '/^ESPANSO_BIN=/d' /etc/default/espanso 2>/dev/null
+        echo "espanso removed (your snippets in ~/.config/espanso are kept)"
+        ;;
+    *)
+        exec "$HERE/usr/bin/espanso" "$@"
+        ;;
+esac
