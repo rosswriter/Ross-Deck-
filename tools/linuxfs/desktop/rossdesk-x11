@@ -34,6 +34,163 @@ unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOS
 # Without proot, the desktop's parts run like its other programs
 export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar:cinnamon-session:cinnamon:nemo:nemo-desktop:csd-xsettings"
 echo "== rossdesk-x11: $kind on display $DISPLAY as $(id -un)"
+# ---- OpenGL on the Adreno GPU for the X11 desktops (as in Rossdeck-L) --------------------------------------------------
+# Mesa built for Linux on Android (github.com/lfdevs/mesa-for-android-container: Freedreno through KGSL, with
+# Termux:X11's DRI3 support, which the X server here is) is kept in the user's own folder, never over the system's
+# Mesa, and used only once a test on this tablet has drawn with it; otherwise the software renderer stays, as in
+# RossDesk. The first start downloads it in the background (software that time); the next start tests and uses it.
+# ~/.config/rossdesk/gpu-off turns it off; deleting ~/.local/share/rossdesk/gpu tests it again.
+gpu_home=$HOME/.local/lib/rossdesk-gpu
+gpu_state=$HOME/.local/share/rossdesk/gpu
+gpu_libs() { find "$gpu_home/root" -name 'libGLX_mesa.so.0' -printf '%h\n' 2>/dev/null | head -1; }
+
+gpu_install() {
+  # newest standard release (not turnip-only) with a package for this system
+  . /etc/os-release
+  local want="${ID}_${VERSION_CODENAME}_arm64"
+  echo "== rossdesk-x11: GPU: fetching the Adreno driver for $want"
+  local url
+  url=$(python3 -I - "$want" <<'PY'
+import json, sys, urllib.request
+want = sys.argv[1]
+req = urllib.request.Request("https://api.github.com/repos/lfdevs/mesa-for-android-container/releases?per_page=30",
+                             headers={"Accept": "application/vnd.github+json", "User-Agent": "rossdesk"})
+for r in json.load(urllib.request.urlopen(req, timeout=30)):
+    if r.get("draft") or r["tag_name"].startswith("turnip"):
+        continue
+    for a in r.get("assets", []):
+        n = a["name"]
+        if n.endswith(want + ".tar.gz") and not n.startswith("turnip"):
+            print(r["tag_name"], a["browser_download_url"]); sys.exit(0)
+sys.exit(1)
+PY
+) || { echo "== rossdesk-x11: GPU: no driver package found for $want"; return 1; }
+  local tag=${url%% *} link=${url#* }
+  local tmp="$gpu_home.new"
+  rm -rf "$tmp"; mkdir -p "$tmp/root"
+  if ! curl -fsSL --retry 2 -o "$tmp/pkg.tar.gz" "$link" 2>/dev/null &&
+     ! python3 -I -c 'import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$link" "$tmp/pkg.tar.gz"; then
+    echo "== rossdesk-x11: GPU: download failed"; rm -rf "$tmp"; return 1
+  fi
+  tar -xzf "$tmp/pkg.tar.gz" -C "$tmp/root" 2>/dev/null || { echo "== rossdesk-x11: GPU: unpacking failed"; rm -rf "$tmp"; return 1; }
+  rm -f "$tmp/pkg.tar.gz"
+  echo "$tag" > "$tmp/version"
+  rm -rf "$gpu_home"; mv "$tmp" "$gpu_home"
+  echo "== rossdesk-x11: GPU: driver $tag ready; used from the next start, once tested"
+}
+
+# The environment that points OpenGL (and Vulkan) at the driver in gpu_home
+gpu_env() {
+  local libs; libs=$(gpu_libs) || return 1
+  [ -n "$libs" ] || return 1
+  local dri; dri=$(find "$gpu_home/root" -type d -name dri -path '*/lib/*' 2>/dev/null | head -1)
+  local env=(LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" MESA_LOADER_DRIVER_OVERRIDE=kgsl TU_DEBUG=noconform)
+  [ -n "$dri" ] && env+=(LIBGL_DRIVERS_PATH="$dri")
+  [ -d "$libs/gbm" ] && env+=(GBM_BACKENDS_PATH="$libs/gbm")
+  # their library paths in the vendor files are the system's: copies that point into gpu_home
+  local egl icd
+  egl=$(find "$gpu_home/root" -path '*glvnd/egl_vendor.d/*mesa*.json' 2>/dev/null | head -1)
+  if [ -n "$egl" ]; then
+    sed "s#\"library_path\" *: *\"[^\"]*/\\?\(libEGL_mesa[^\"]*\)\"#\"library_path\": \"$libs/\\1\"#" "$egl" > "$gpu_home/egl.json"
+    env+=(__EGL_VENDOR_LIBRARY_FILENAMES="$gpu_home/egl.json")
+  fi
+  icd=$(find "$gpu_home/root" -path '*vulkan/icd.d/freedreno*.json' 2>/dev/null | head -1)
+  if [ -n "$icd" ]; then
+    sed "s#\"library_path\" *: *\"[^\"]*/\(libvulkan_freedreno[^\"]*\)\"#\"library_path\": \"$libs/\\1\"#" "$icd" > "$gpu_home/icd.json"
+    env+=(VK_ICD_FILENAMES="$gpu_home/icd.json")
+  fi
+  printf '%s\n' "${env[@]}"
+}
+
+# Draws in a window with it, on this X server, and says who drew (a crash or a hang counts as no)
+gpu_test() {
+  local -a env; mapfile -t env < <(gpu_env) || return 1
+  [ ${#env[@]} -gt 0 ] || return 1
+  local out
+  out=$(env -u LIBGL_ALWAYS_SOFTWARE -u GALLIUM_DRIVER "${env[@]}" timeout 25 python3 -I - <<'PY' 2>&1
+import ctypes, sys
+X = ctypes.CDLL("libX11.so.6"); GL = ctypes.CDLL("libGL.so.1")
+X.XOpenDisplay.restype = ctypes.c_void_p
+d = X.XOpenDisplay(None)
+if not d: print("no display"); sys.exit(2)
+X.XDefaultScreen.argtypes = [ctypes.c_void_p]
+scr = X.XDefaultScreen(d)
+GL.glXChooseVisual.restype = ctypes.c_void_p
+GL.glXChooseVisual.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+attrs = (ctypes.c_int * 6)(4, 12, 24, 5, 0, 0)          # GLX_RGBA, GLX_DEPTH_SIZE 24, GLX_DOUBLEBUFFER, None
+vi = GL.glXChooseVisual(d, scr, attrs)
+if not vi: print("no visual"); sys.exit(3)
+class XVI(ctypes.Structure):
+    _fields_ = [("visual", ctypes.c_void_p), ("visualid", ctypes.c_ulong), ("screen", ctypes.c_int), ("depth", ctypes.c_int)]
+v = ctypes.cast(vi, ctypes.POINTER(XVI)).contents
+X.XRootWindow.restype = ctypes.c_ulong; X.XRootWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+root = X.XRootWindow(d, scr)
+X.XCreateColormap.restype = ctypes.c_ulong
+X.XCreateColormap.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_int]
+class SWA(ctypes.Structure):
+    _fields_ = [("background_pixmap", ctypes.c_ulong), ("background_pixel", ctypes.c_ulong), ("border_pixmap", ctypes.c_ulong),
+                ("border_pixel", ctypes.c_ulong), ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int),
+                ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong), ("backing_pixel", ctypes.c_ulong),
+                ("save_under", ctypes.c_int), ("event_mask", ctypes.c_long), ("do_not_propagate_mask", ctypes.c_long),
+                ("override_redirect", ctypes.c_int), ("colormap", ctypes.c_ulong), ("cursor", ctypes.c_ulong)]
+swa = SWA(); swa.colormap = X.XCreateColormap(d, root, v.visual, 0); swa.override_redirect = 1
+X.XCreateWindow.restype = ctypes.c_ulong
+X.XCreateWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint,
+                            ctypes.c_int, ctypes.c_uint, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(SWA)]
+w = X.XCreateWindow(d, root, 0, 0, 64, 64, 0, v.depth, 1, v.visual, (1 << 13) | (1 << 9), ctypes.byref(swa))
+X.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]; X.XMapWindow(d, w)
+GL.glXCreateContext.restype = ctypes.c_void_p
+GL.glXCreateContext.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
+ctx = GL.glXCreateContext(d, vi, None, 1)
+if not ctx: print("no context"); sys.exit(4)
+GL.glXMakeCurrent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+if not GL.glXMakeCurrent(d, w, ctx): print("make current failed"); sys.exit(5)
+GL.glGetString.restype = ctypes.c_char_p
+renderer = (GL.glGetString(0x1F01) or b"").decode()
+GL.glClearColor(ctypes.c_float(0.2), ctypes.c_float(0.4), ctypes.c_float(0.6), ctypes.c_float(1.0))
+for _ in range(3):
+    GL.glClear(0x4000)
+    GL.glXSwapBuffers.argtypes = [ctypes.c_void_p, ctypes.c_ulong]; GL.glXSwapBuffers(d, w)
+GL.glFinish()
+X.XDestroyWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]; X.XDestroyWindow(d, w)
+X.XCloseDisplay.argtypes = [ctypes.c_void_p]; X.XCloseDisplay(d)
+print("renderer:", renderer)
+PY
+)
+  local rc=$?
+  echo "== rossdesk-x11: GPU test ($rc): $(echo "$out" | tail -1)"
+  [ $rc = 0 ] || return 1
+  case $out in
+    *llvmpipe*|*softpipe*|*Software*|*zink*) return 1 ;;
+    *Adreno*|*FD*|*freedreno*) return 0 ;;
+  esac
+  return 1
+}
+
+gpu_setup() {
+  [ "$(uname -m)" = aarch64 ] || return 0
+  [ -e "$HOME/.config/rossdesk/gpu-off" ] && { echo "== rossdesk-x11: GPU: turned off (~/.config/rossdesk/gpu-off)"; return 0; }
+  [ -e /dev/kgsl-3d0 ] || { echo "== rossdesk-x11: GPU: no Adreno device here; software rendering"; return 0; }
+  mkdir -p "${gpu_state%/*}"
+  if [ ! -s "$gpu_home/version" ]; then
+    ( gpu_install >> "${DD_DEBUG_DIR:-/tmp}/rossdesk-gpu.log" 2>&1 ) &
+    echo "== rossdesk-x11: GPU: driver downloading in the background; software rendering this time"
+    return 0
+  fi
+  local ver; ver=$(cat "$gpu_home/version")
+  if [ "$(head -1 "$gpu_state" 2>/dev/null)" != "ok $ver" ] && [ "$(head -1 "$gpu_state" 2>/dev/null)" != "no $ver" ]; then
+    if gpu_test; then echo "ok $ver" > "$gpu_state"; else echo "no $ver" > "$gpu_state"; fi
+  fi
+  if [ "$(head -1 "$gpu_state")" = "ok $ver" ]; then
+    local line
+    while IFS= read -r line; do export "$line"; done < <(gpu_env)
+    unset LIBGL_ALWAYS_SOFTWARE GALLIUM_DRIVER
+    echo "== rossdesk-x11: GPU: OpenGL on the Adreno ($ver)"
+  else
+    echo "== rossdesk-x11: GPU: the driver ($ver) didn't pass the test here; software rendering ($GALLIUM_DRIVER)"
+  fi
+}
+
 # Can a program reach the X server? (Said in the log: the screen itself stays black when nothing can.)
 if python3 -I -c '
 import ctypes, sys
@@ -230,6 +387,7 @@ case $kind in
       gsettings set org.mate.screensaver idle-activation-enabled false 2>/dev/null
       mkdir -p "${mark%/*}" && : > "$mark"
     fi
+    gpu_setup
     set_keyboard
     set_text_size
     # MATE's settings service asks for the notification service while MATE starts. Started through the session
@@ -275,6 +433,7 @@ case $kind in
     for icon in "$desktop_dir/Leave.desktop" "$desktop_dir/Quit.desktop"; do
       [ -f "$icon" ] && gio set -t string "$icon" metadata::xfce-exe-checksum "$(sha256sum "$icon" | cut -d' ' -f1)" 2>/dev/null
     done
+    gpu_setup
     set_keyboard
     set_text_size
     leave_watch & watcher=$!
@@ -294,6 +453,7 @@ case $kind in
       gsettings set org.cinnamon startup-animation false 2>/dev/null
       mkdir -p "${mark%/*}" && : > "$mark"
     fi
+    gpu_setup
     set_keyboard
     set_text_size
     leave_watch & watcher=$!
