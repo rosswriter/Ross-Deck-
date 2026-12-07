@@ -62,7 +62,9 @@ case "$1" in
     start)
         check_bin
         say "starting for $(find_user) on display $ESPANSO_DISPLAY"
-        as_user "$ESPANSO_BIN" service start --unmanaged
+        # espanso's first start otherwise waits on its Welcome window (and the start times out): marked as seen
+        as_user sh -c 'd="${XDG_CACHE_HOME:-$HOME/.cache}/espanso/kvs"; mkdir -p "$d"; [ -e "$d/has_completed_wizard" ] || echo true > "$d/has_completed_wizard"'
+        as_user "$ESPANSO_BIN" service start --unmanaged && say "running. Try it: type :espanso in any window (your snippets: ~/.config/espanso/match/base.yml)"
         ;;
     stop)
         check_bin
@@ -72,6 +74,7 @@ case "$1" in
     restart|force-reload)
         check_bin
         as_user "$ESPANSO_BIN" service stop >/dev/null 2>&1
+        as_user sh -c 'd="${XDG_CACHE_HOME:-$HOME/.cache}/espanso/kvs"; mkdir -p "$d"; [ -e "$d/has_completed_wizard" ] || echo true > "$d/has_completed_wizard"'
         sleep 1
         as_user "$ESPANSO_BIN" service start --unmanaged
         ;;
@@ -88,7 +91,7 @@ case "$1" in
 Type=Application
 Name=Espanso
 Comment=Text expander (X11 desktops only)
-Exec=sh -c '[ -n "\$WAYLAND_DISPLAY" ] || [ "\$XDG_SESSION_TYPE" = wayland ] || exec "$ESPANSO_BIN" service start --unmanaged'
+Exec=sh -c '[ -n "\$WAYLAND_DISPLAY" ] || [ "\$XDG_SESSION_TYPE" = wayland ] || { d="\${XDG_CACHE_HOME:-\$HOME/.cache}/espanso/kvs"; mkdir -p "\$d"; [ -e "\$d/has_completed_wizard" ] || echo true > "\$d/has_completed_wizard"; exec "$ESPANSO_BIN" service start --unmanaged; }'
 Icon=espanso
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
