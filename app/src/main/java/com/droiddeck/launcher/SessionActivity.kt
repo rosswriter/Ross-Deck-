@@ -682,6 +682,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var trackingRecovery by mutableStateOf<TrackingRecovery?>(null)
     private var glasses3dForVr = false
     private var ended = false
+    /** This window has started its session once; it never starts another (a retry or relaunch is a new window). */
+    private var guestStartedHere = false
     private var glassesPresent = false
     private var steamVrAutoTried = false
     private var steamVrInstallTried = false
@@ -3108,8 +3110,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             Log.i(TAG, "output resized: ${previous.first}x${previous.second} -> ${size.first}x${size.second} on a new surface")
             WaylandCompositor.nativeResizeOutput(size.first, size.second)
         }
-        if (!SessionState.running) SessionEvents.record("compositor.started")
-        if (!SessionState.running) {
+        if (!SessionState.running && guestStartedHere) {
+            // RossDesk: this window's session has already run and ended. With an X11 desktop the X window was in
+            // front; when it closed as the desktop ended, this window came back and got a new surface, and starting
+            // here again put you straight back into the same desktop (the Log Out / Quit to Android loop). Its end
+            // is handled by the session-ended path (sign-in, Android's home screen or the ended screen).
+            Log.i(TAG, "surface back after this window's session ended; not starting another")
+        } else if (!SessionState.running) SessionEvents.record("compositor.started")
+        if (!SessionState.running && !guestStartedHere) {
+            guestStartedHere = true
             SessionEvents.transition(SessionPhase.STARTING_GUEST, "guest.starting")
             SessionService.start(
                 this, intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM,
