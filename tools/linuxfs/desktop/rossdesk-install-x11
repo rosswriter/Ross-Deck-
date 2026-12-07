@@ -14,7 +14,7 @@ case $kind in
   xfce)
     title="Xfce (as Xubuntu has it)"
     packages=(xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal x11-xkb-utils)
-    extras=(xfce4-whiskermenu-plugin xubuntu-default-settings greybird-gtk-theme elementary-xfce-icon-theme
+    extras=(xfce4-whiskermenu-plugin xubuntu-default-settings greybird-gtk-theme
             xfce4-appfinder xfce4-notifyd xfce4-pulseaudio-plugin mousepad ristretto thunar-archive-plugin
             yaru-theme-icon) ;;
   *)
@@ -27,9 +27,15 @@ case $kind in
 esac
 echo "RossDesk: installing the $title desktop."
 echo
+# elementary-xfce-icon-theme freezes the desktop while it installs (tens of thousands of icons to unpack and cache), so
+# it is kept out during setup, even if another package asks for it. The block is lifted at the end, so it can be
+# installed by hand afterwards: sudo apt install elementary-xfce-icon-theme
+block=/etc/apt/preferences.d/rossdesk-setup-skip
+printf 'Package: elementary-xfce-icon-theme\nPin: version *\nPin-Priority: -1\n' | sudo tee "$block" >/dev/null
 sudo /usr/bin/apt-get update && sudo /usr/bin/apt-get install -y --no-install-recommends "${packages[@]}"
 ok=$?
 for p in "${extras[@]}"; do sudo /usr/bin/apt-get install -y --no-install-recommends "$p" || echo "(skipped $p)"; done
+sudo rm -f "$block"
 echo
 if [ "$ok" = 0 ]; then
   echo "$title is installed. It starts when you close this window."
