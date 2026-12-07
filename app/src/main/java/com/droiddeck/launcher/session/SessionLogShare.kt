@@ -33,7 +33,19 @@ object SessionLogShare {
         }, "share-logs").start()
     }
 
-    fun latest(context: Context): File? = sessions(context).lastOrNull()
+    /** The newest real session: a short record left after it (Linux never started there) isn't "the latest". */
+    fun latest(context: Context): File? = sessions(context).let { all -> all.lastOrNull { !isShortRecord(it) } ?: all.lastOrNull() }
+
+    /**
+     * RossDesk: a session folder with no session.log is a short follow-on record (a session stopped before Linux
+     * started, kept only for Android's crash buffer and the system log). The session in progress always counts.
+     */
+    fun isShortRecord(folder: File): Boolean =
+        folder != SessionPaths.current() && !File(folder, "session.log").isFile
+
+    /** For the Session logs list: real sessions newest first, then the short records, newest first. */
+    fun sessionsForList(context: Context): List<File> =
+        sessions(context).asReversed().sortedBy { isShortRecord(it) }
 
     fun sessions(context: Context): List<File> {
         val current = SessionPaths.current()?.takeIf { it.isDirectory && SessionPaths.isSessionFolder(it) }

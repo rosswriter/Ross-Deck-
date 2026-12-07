@@ -3,6 +3,7 @@ package com.droiddeck.launcher.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -97,6 +99,8 @@ fun SignInScreen(
     // build 50: "Remember the password on this tablet" - then Enter alone signs in
     var remembered by remember { mutableStateOf(RossSignIn.passwordRemembered(context)) }
     var rememberTick by remember { mutableStateOf(remembered) }
+    // a desktop double-tapped that isn't installed yet: (its value, its name), while the question is up
+    var installAsk by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun passwordOk(): Boolean =
         !needsPassword || (remembered && password.isEmpty()) || RossSignIn.checkPassword(context, password)
@@ -224,9 +228,14 @@ fun SignInScreen(
                             Triple(RossSignIn.CINNAMON, "Cinnamon (X11)", "As Linux Mint"),
                         )
                         for (row in all.chunked(3)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 for ((value, title, note) in row) {
-                                    DesktopChoice(title, note, desktop == value, Modifier.weight(1f)) { desktop = value }
+                                    // a double tap starts it at once (asking first if it isn't installed yet)
+                                    DesktopChoice(title, note, desktop == value, Modifier.weight(1f),
+                                        onDoubleClick = {
+                                            desktop = value
+                                            if (RossSignIn.installed(context, value)) signIn() else installAsk = value to title
+                                        }) { desktop = value }
                                 }
                                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
@@ -254,6 +263,18 @@ fun SignInScreen(
                         ) { Text("Enter  \u279C", fontSize = 18.sp) }
                     }
                 }
+            }
+            installAsk?.let { (value, name) ->
+                AlertDialog(
+                    onDismissRequest = { installAsk = null },
+                    containerColor = Color(0xFF13233D), titleContentColor = Ink, textContentColor = Muted,
+                    title = { Text("Install $name?") },
+                    text = { Text("$name isn't installed yet. RossDesk can download and install it now; it takes a few minutes and needs the internet. " +
+                        if (value == RossSignIn.LXQT) "This time KDE Plasma opens with the installer in a window; LXQt starts from next time."
+                        else "It starts as soon as it's ready.") },
+                    confirmButton = { TextButton(onClick = { installAsk = null; signIn() }) { Text("Install", color = Accent) } },
+                    dismissButton = { TextButton(onClick = { installAsk = null }) { Text("Not now", color = Muted) } },
+                )
             }
             if (wide) {
                 Column(Modifier.widthIn(max = 1100.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp)) {
@@ -354,13 +375,18 @@ private fun Labelled(label: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun DesktopChoice(title: String, note: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun DesktopChoice(
+    title: String, note: String, selected: Boolean, modifier: Modifier,
+    onDoubleClick: (() -> Unit)? = null, onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(10.dp)
     Column(
         modifier
             .background(if (selected) Accent.copy(alpha = 0.22f) else Field, shape)
             .border(2.dp, if (selected) Accent else Color(0xFF2A3B57), shape)
-            .clickable(onClick = onClick)
+            .then(if (onDoubleClick != null) Modifier.combinedClickable(onClick = onClick, onDoubleClick = onDoubleClick)
+                else Modifier.clickable(onClick = onClick))
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)

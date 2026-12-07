@@ -50,6 +50,27 @@ object RossSignIn {
     @JvmStatic
     fun x11(context: Context): Boolean = desktop(context) in X11_DESKTOPS
 
+    /**
+     * Whether a desktop is already installed in Linux, by the programs rossdesk-x11 (and droiddeck-desktop for LXQt)
+     * check for. Plasma comes with Linux. Links are counted as they are, not followed: they point inside Linux.
+     */
+    fun installed(context: Context, desktop: String): Boolean {
+        val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
+        fun has(vararg programs: String) = programs.all { name ->
+            listOf("usr/bin", "bin", "usr/local/bin").any { dir ->
+                runCatching { java.nio.file.Files.exists(java.io.File(root, "$dir/$name").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                    .getOrDefault(false)
+            }
+        }
+        return when (desktop) {
+            MATE -> has("mate-session", "marco", "mate-panel")
+            XFCE -> has("xfce4-session", "xfwm4", "xfce4-panel")
+            CINNAMON -> has("cinnamon-session", "cinnamon")
+            LXQT -> has("labwc", "lxqt-panel")
+            else -> true
+        }
+    }
+
     fun textSize(context: Context): String =
         prefs(context).getString("textSize", TEXT_DESKTOP)?.takeIf { it in setOf(TEXT_DESKTOP, TEXT_LARGE, TEXT_XLARGE) } ?: TEXT_DESKTOP
 
