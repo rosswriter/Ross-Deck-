@@ -391,7 +391,8 @@ case $kind in
       gsettings set org.cinnamon startup-animation false 2>/dev/null
       mkdir -p "${mark%/*}" && : > "$mark"
     fi
-    gpu_setup
+    # No GPU step here: cinnamon2d forces software drawing (LIBGL_ALWAYS_SOFTWARE=1), and with zink asked for as well
+    # its shell crashed at once and the session waited 30 s for it (MagicPad, build 68)
     set_keyboard
     set_text_size
     leave_watch & watcher=$!
