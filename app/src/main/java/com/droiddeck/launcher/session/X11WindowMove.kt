@@ -13,9 +13,9 @@ import com.termux.x11.input.InputStub
  * so nothing in the X window itself changes.
  *
  * In every touch mode, moving a window with four fingers: rest four fingers on the window and hold them still for
- * half a second; the tablet buzzes and the window is picked up (Alt and the left button pressed where the fingers
+ * a quarter of a second; the tablet buzzes and the window is picked up (Alt and the left button pressed where the fingers
  * are, which Xfce, MATE and Cinnamon all take as "move this window"). Drag with as many fingers as you like; lift
- * them all to put it down. Fingers that move before the half second is up are an ordinary gesture.
+ * them all to put it down. Fingers that move before the quarter second is up are an ordinary gesture.
  *
  * In Direct touch, what Simulated touchscreen has: a long press right-clicks (the same switch as there), a tap with
  * two fingers right-clicks, and two fingers moving together scroll. Touches still go to the program as touches
@@ -24,7 +24,7 @@ import com.termux.x11.input.InputStub
 object X11WindowMove {
     private const val TAG = "RossDeskX11Touch"
     private const val FINGERS = 4
-    private const val HOLD_MS = 500L
+    private const val HOLD_MS = 250L
     private const val STILL_DP = 24f
     private const val LONG_PRESS_MS = 600L
     private const val TWO_TAP_MS = 300L

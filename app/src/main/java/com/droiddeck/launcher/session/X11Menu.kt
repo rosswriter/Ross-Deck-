@@ -133,7 +133,7 @@ object X11Menu {
         ) {
             prefs.edit().putBoolean(X11WindowMove.TWO_FINGER_PREF, !twoFinger).apply()
         }
-        row("Move a window", "Rest four fingers on it for half a second, then drag (any touch mode)") {}
+        row("Move a window", "Rest four fingers on it for a quarter of a second, then drag (any touch mode)") {}
         heading("Keyboard and screen")
         row("Show or hide the keyboard", null) {
             (activity as? com.termux.x11.MainActivity)?.toggleKeyboardVisibility()
