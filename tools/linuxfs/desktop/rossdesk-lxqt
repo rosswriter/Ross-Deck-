@@ -11,6 +11,10 @@ export QT_QPA_PLATFORMTHEME=lxqt
 export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}labwc:lxqt-panel:pcmanfm-qt:swaybg:Xwayland:qterminal"
 # Software drawing, as the KDE desktop does here: wlroots' GPU renderers need a real DRM device.
 export WLR_BACKENDS=wayland WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1
+# Programs draw in software too. A picture drawn on the GPU (zink) can't reach labwc's software screen: through
+# Xwayland there's no DRI3 ("zink: could not create swapchain"), and WordCraft (Rust, wgpu) never appeared.
+unset MESA_LOADER_DRIVER_OVERRIDE LIBGL_KOPPER_DRI2 LIBGL_KOPPER_DISABLE
+export GALLIUM_DRIVER=${DD_X11_GALLIUM:-llvmpipe} LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl
 share=/usr/local/share/rossdesk/lxqt
 conf=$HOME/.config
 mkdir -p "$conf/labwc" "$conf/lxqt"

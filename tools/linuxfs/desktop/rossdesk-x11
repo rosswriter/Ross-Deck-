@@ -39,7 +39,7 @@ echo "== rossdesk-x11: $kind on display $DISPLAY as $(id -un)"
 # does so on this X server: glxinfo there said "zink Vulkan 1.4 (Turnip Adreno (TM) 825)", accelerated. (A separate
 # Freedreno/KGSL build can't: it needs DRI3, which this X server doesn't offer, and the system's libGL never loads it.)
 # Used only once a test on this tablet has drawn a window with it; otherwise the software renderer stays.
-# ~/.config/rossdesk/gpu-off turns it off; deleting ~/.local/share/rossdesk/gpu tests it again.
+# Off by default (see gpu_setup): ~/.config/rossdesk/gpu-on turns it on; deleting ~/.local/share/rossdesk/gpu tests it again.
 gpu_state=$HOME/.local/share/rossdesk/gpu
 gpu_env() { printf '%s\n' MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink; }
 gpu_version() { echo "zink-$(dpkg-query -W -f '${Version}' libgl1-mesa-dri 2>/dev/null || echo unknown)"; }
@@ -113,6 +113,9 @@ gpu_setup() {
   # the earlier route's downloaded driver (never used: see above), cleared away
   rm -rf "$HOME/.local/lib/rossdesk-gpu" "$HOME/.local/lib/rossdesk-gpu.new"
   [ -e "$HOME/.config/rossdesk/gpu-off" ] && { echo "== rossdesk-x11: GPU: turned off (~/.config/rossdesk/gpu-off)"; return 0; }
+  # Off unless asked for: programs drawing through EGL or Vulkan (Rust's wgpu, as in WordCraft; GTK 4) can't show a
+  # GPU picture on this X server, which has no DRI3 ("zink: could not create swapchain"), and never appear
+  [ -e "$HOME/.config/rossdesk/gpu-on" ] || { echo "== rossdesk-x11: GPU: off (software drawing; ~/.config/rossdesk/gpu-on turns it on)"; return 0; }
   [ -e /dev/kgsl-3d0 ] || { echo "== rossdesk-x11: GPU: no Adreno device here; software rendering"; return 0; }
   mkdir -p "${gpu_state%/*}"
   local ver; ver=$(gpu_version)
