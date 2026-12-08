@@ -41,6 +41,8 @@ object X11Menu {
 
     private const val LONG_PRESS = "rossdeskLongPressRightClick"
 
+    const val X11_GPU = "rossdeskX11Gpu"
+
     fun install(context: android.content.Context) {
         com.termux.x11.RossDeskHooks.longPressRightClick =
             android.preference.PreferenceManager.getDefaultSharedPreferences(context).getBoolean(LONG_PRESS, true)
@@ -134,6 +136,19 @@ object X11Menu {
             prefs.edit().putBoolean(X11WindowMove.TWO_FINGER_PREF, !twoFinger).apply()
         }
         row("Move a window", "Rest four fingers on it for a quarter of a second, then drag (any touch mode)") {}
+        // RossDesk: OpenGL on the GPU (zink) for Xfce and MATE, read by rossdesk-x11 at the next start (DD_X11_GPU)
+        heading("Drawing")
+        val gpu = prefs.getBoolean(X11_GPU, false)
+        row(
+            if (gpu) "GPU for programs: on" else "GPU for programs: off",
+            "Xfce and MATE, from the next start. On: faster OpenGL; some programs (WordCraft, other Rust and GTK 4 ones) won't show. Off: software, everything shows",
+            selected = gpu,
+        ) {
+            prefs.edit().putBoolean(X11_GPU, !gpu).commit()
+            android.widget.Toast.makeText(activity,
+                if (!gpu) "GPU on from the next start of Xfce or MATE" else "Software drawing from the next start",
+                android.widget.Toast.LENGTH_LONG).show()
+        }
         heading("Keyboard and screen")
         row("Show or hide the keyboard", null) {
             (activity as? com.termux.x11.MainActivity)?.toggleKeyboardVisibility()

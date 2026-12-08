@@ -115,7 +115,8 @@ gpu_setup() {
   [ -e "$HOME/.config/rossdesk/gpu-off" ] && { echo "== rossdesk-x11: GPU: turned off (~/.config/rossdesk/gpu-off)"; return 0; }
   # Off unless asked for: programs drawing through EGL or Vulkan (Rust's wgpu, as in WordCraft; GTK 4) can't show a
   # GPU picture on this X server, which has no DRI3 ("zink: could not create swapchain"), and never appear
-  [ -e "$HOME/.config/rossdesk/gpu-on" ] || { echo "== rossdesk-x11: GPU: off (software drawing; ~/.config/rossdesk/gpu-on turns it on)"; return 0; }
+  [ "${DD_X11_GPU:-0}" = 1 ] || [ -e "$HOME/.config/rossdesk/gpu-on" ] ||
+    { echo "== rossdesk-x11: GPU: off (software drawing; RossDesk's menu, Drawing, turns it on)"; return 0; }
   [ -e /dev/kgsl-3d0 ] || { echo "== rossdesk-x11: GPU: no Adreno device here; software rendering"; return 0; }
   mkdir -p "${gpu_state%/*}"
   local ver; ver=$(gpu_version)
