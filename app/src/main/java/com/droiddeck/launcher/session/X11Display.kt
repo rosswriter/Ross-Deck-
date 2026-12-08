@@ -156,7 +156,10 @@ object X11Display {
                 if (!active) { log("X window opened with no desktop running; closing it"); activity.finishAndRemoveTask(); return }
                 window = java.lang.ref.WeakReference(activity)
             }
-            override fun onActivityResumed(activity: android.app.Activity) {}
+            override fun onActivityResumed(activity: android.app.Activity) {
+                // four fingers held still pick a window up and move it
+                if (activity is com.termux.x11.MainActivity) X11WindowMove.attach(activity)
+            }
             override fun onActivityPaused(activity: android.app.Activity) {}
             override fun onActivitySaveInstanceState(activity: android.app.Activity, state: android.os.Bundle) {}
             override fun onActivityDestroyed(activity: android.app.Activity) {
