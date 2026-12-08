@@ -49,7 +49,15 @@ object X11Menu {
 
     private fun show(activity: Activity) {
         if (activity.isFinishing) return
-        open?.let { if (it.isShowing) { it.dismiss(); return } }
+        // a menu left from an X window that has since gone (its window no longer attached): forgotten, not closed,
+        // since closing it then stopped RossDesk ("not attached to window manager")
+        open?.let { prev ->
+            if (prev.isShowing) {
+                val ok = runCatching { prev.dismiss() }.isSuccess
+                open = null
+                if (ok && prev.ownerActivity === activity) return
+            }
+        }
         val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), activity.resources.displayMetrics).toInt() }
         val prefs = android.preference.PreferenceManager.getDefaultSharedPreferences(activity)
         val dialog = Dialog(activity)
@@ -110,12 +118,22 @@ object X11Menu {
         val longPress = prefs.getBoolean(LONG_PRESS, true)
         row(
             if (longPress) "Long press opens the menu: on" else "Long press opens the menu: off",
-            "In Simulated touchscreen: a long press right-clicks; touch and move to drag",
+            "In Simulated touchscreen and Direct touch: a long press right-clicks; touch and move to drag",
             selected = longPress,
         ) {
             prefs.edit().putBoolean(LONG_PRESS, !longPress).apply()
             com.termux.x11.RossDeskHooks.longPressRightClick = !longPress
         }
+        // RossDesk: in Direct touch, two fingers as in Simulated touchscreen (X11WindowMove)
+        val twoFinger = prefs.getBoolean(X11WindowMove.TWO_FINGER_PREF, true)
+        row(
+            if (twoFinger) "Two fingers in Direct touch: on" else "Two fingers in Direct touch: off",
+            "Tap with two fingers to right-click; move two fingers to scroll. Off: programs get both touches (pinch to zoom)",
+            selected = twoFinger,
+        ) {
+            prefs.edit().putBoolean(X11WindowMove.TWO_FINGER_PREF, !twoFinger).apply()
+        }
+        row("Move a window", "Rest four fingers on it for half a second, then drag (any touch mode)") {}
         heading("Keyboard and screen")
         row("Show or hide the keyboard", null) {
             (activity as? com.termux.x11.MainActivity)?.toggleKeyboardVisibility()
