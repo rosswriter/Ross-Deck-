@@ -29,6 +29,9 @@ CONFIG = os.path.join(CONF_DIR, "config.json")
 RCLONE_CONF = os.path.join(CONF_DIR, "rclone.conf")
 KEPT = os.path.join(DATA_DIR, "Kept copies")
 REMOTE_NAME = "gdrive"
+# rclone takes any RCLONE_* setting from the environment as one of its options: none of those reach it from here
+for _k in [k for k in os.environ if k.startswith("RCLONE_")]:
+    del os.environ[_k]
 
 
 # ------------------------------------------------------------------ the engine (no windows: the tests use it too)

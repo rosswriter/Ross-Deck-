@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 env:
-  RCLONE_VERSION: v1.76.0
+  RC_RELEASE: v1.76.0
 
 jobs:
   deb:
@@ -31,12 +31,12 @@ jobs:
           set -e
           mkdir rc && cd rc
           for a in amd64 arm64; do
-            f=rclone-$RCLONE_VERSION-linux-$a.zip
-            curl -fsSLO "https://downloads.rclone.org/$RCLONE_VERSION/$f" || gh release download "$RCLONE_VERSION" -R rclone/rclone -p "$f"
+            f=rclone-$RC_RELEASE-linux-$a.zip
+            curl -fsSLO "https://downloads.rclone.org/$RC_RELEASE/$f" || gh release download "$RC_RELEASE" -R rclone/rclone -p "$f"
           done
-          curl -fsSLO "https://downloads.rclone.org/$RCLONE_VERSION/SHA256SUMS" || gh release download "$RCLONE_VERSION" -R rclone/rclone -p SHA256SUMS
+          curl -fsSLO "https://downloads.rclone.org/$RC_RELEASE/SHA256SUMS" || gh release download "$RC_RELEASE" -R rclone/rclone -p SHA256SUMS
           grep -E "linux-(amd64|arm64)\.zip" SHA256SUMS | sha256sum -c -
-          for a in amd64 arm64; do unzip -q rclone-$RCLONE_VERSION-linux-$a.zip; mv rclone-$RCLONE_VERSION-linux-$a/rclone rclone-$a; done
+          for a in amd64 arm64; do unzip -q rclone-$RC_RELEASE-linux-$a.zip; mv rclone-$RC_RELEASE-linux-$a/rclone rclone-$a; done
           ./rclone-amd64 version | head -1
       - name: Build the packages
         run: |
