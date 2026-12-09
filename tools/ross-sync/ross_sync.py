@@ -20,7 +20,7 @@ import time
 import uuid
 
 APP = "Ross Sync"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 HOME = os.path.expanduser("~")
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ross-sync")
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "ross-sync")
@@ -103,8 +103,13 @@ def base_cmd():
     return [rc, "--config", RCLONE_CONF]
 
 
-def sign_in_cmd():
-    return base_cmd() + ["config", "create", REMOTE_NAME, "drive", "scope=drive", "config_is_local=true"]
+def sign_in_cmd(client_id="", client_secret=""):
+    """Signing in, in the browser. rclone's own Google app is shared by everyone who uses rclone, and Google limits
+    how many new sign-ins it takes; your own Google app (its client ID and secret) has no such queue."""
+    cmd = base_cmd() + ["config", "create", REMOTE_NAME, "drive", "scope=drive", "config_is_local=true"]
+    if client_id and client_secret:
+        cmd += ["client_id=" + client_id.strip(), "client_secret=" + client_secret.strip()]
+    return cmd
 
 
 def sign_out():
@@ -853,6 +858,12 @@ def main():
             b.setObjectName("main")
             b.clicked.connect(self.sign_in)
             l.addWidget(b, 0, Qt.AlignmentFlag.AlignCenter)
+            own = QPushButton(("Using your own Google app · change…" if self.cfg.get("client_id") else
+                               "Google says it's busy (“limits how quickly an app can get new users”)? Use your own Google app…"))
+            own.setObjectName("link")
+            own.setStyleSheet("color: %s;" % C["main"])
+            own.clicked.connect(self.own_app)
+            l.addWidget(own, 0, Qt.AlignmentFlag.AlignCenter)
             self.signin_note = QLabel("")
             self.signin_note.setWordWrap(True)
             self.signin_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -962,6 +973,15 @@ def main():
 
         # --- actions
         def sign_in(self):
+            old = getattr(self, "sproc", None)
+            if old is not None and old.state() != QProcess.ProcessState.NotRunning:
+                # a sign-in still waiting (its browser page closed or refused): this one replaces it
+                try:
+                    old.finished.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
+                old.kill()
+                old.waitForFinished(3000)
             self.signin_note.setText("Waiting for you to sign in in your browser…")
             self.sproc = QProcess(self)
             self.sproc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -987,8 +1007,60 @@ def main():
             self.sproc.readyReadStandardOutput.connect(read)
             self.sproc.finished.connect(done)
             os.makedirs(CONF_DIR, exist_ok=True)
-            cmd = sign_in_cmd()
+            cmd = sign_in_cmd(self.cfg.get("client_id", ""), self.cfg.get("client_secret", ""))
             self.sproc.start(cmd[0], cmd[1:])
+
+        def own_app(self):
+            d = QDialog(self)
+            d.setWindowTitle("Your Own Google App")
+            d.resize(620, 520)
+            l = QVBoxLayout(d)
+            t = QLabel(
+                "Ross Sync signs in through rclone's Google app, which everyone using rclone shares, so Google "
+                "sometimes makes new sign-ins wait. Your own Google app has no queue. Making one takes about ten "
+                "minutes, once:<ol>"
+                "<li>Go to <a href='https://console.cloud.google.com/'>console.cloud.google.com</a>, signed in with "
+                "your Google account, and create a project (call it Ross Sync).</li>"
+                "<li><b>APIs &amp; Services ▸ Library</b>: find <b>Google Drive API</b> and press Enable.</li>"
+                "<li><b>Google Auth Platform</b> (the OAuth consent screen): Get started; app name Ross Sync; your "
+                "email; Audience <b>External</b>; finish.</li>"
+                "<li><b>Audience</b>: press <b>Publish app</b> (otherwise Google signs you out every week).</li>"
+                "<li><b>Clients ▸ Create client</b>: type <b>Desktop app</b>, name Ross Sync, Create. Copy its "
+                "<b>Client ID</b> and <b>Client secret</b> into the boxes below.</li></ol>"
+                "When you then sign in, Google warns “Google hasn't verified this app”: it's your own, so press "
+                "<b>Advanced ▸ Go to Ross Sync</b>, and allow access.")
+            t.setWordWrap(True)
+            t.setOpenExternalLinks(True)
+            t.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            l.addWidget(t)
+            form = QFormLayout()
+            cid = QLineEdit(self.cfg.get("client_id", ""))
+            cid.setPlaceholderText("…apps.googleusercontent.com")
+            sec = QLineEdit(self.cfg.get("client_secret", ""))
+            sec.setPlaceholderText("GOCSPX-…")
+            form.addRow("Client ID:", cid)
+            form.addRow("Client secret:", sec)
+            l.addLayout(form)
+            bb = QDialogButtonBox()
+            go = bb.addButton("Save and Sign In", QDialogButtonBox.ButtonRole.AcceptRole)
+            go.setObjectName("main")
+            clear = bb.addButton("Use rclone's App Again", QDialogButtonBox.ButtonRole.ResetRole)
+            bb.addButton(QDialogButtonBox.StandardButton.Cancel)
+            bb.accepted.connect(d.accept)
+            bb.rejected.connect(d.reject)
+            clear.clicked.connect(lambda: (cid.clear(), sec.clear()))
+            l.addWidget(bb)
+            if d.exec() != QDialog.DialogCode.Accepted:
+                return
+            a, b = cid.text().strip(), sec.text().strip()
+            if bool(a) != bool(b) or (a and not a.endswith(".apps.googleusercontent.com")):
+                QMessageBox.warning(self, "Your Own Google App", "Both are needed: the Client ID (it ends in "
+                                    ".apps.googleusercontent.com) and the Client secret.")
+                return
+            self.cfg["client_id"], self.cfg["client_secret"] = a, b
+            save_config(self.cfg)
+            self.refresh()
+            self.sign_in()
 
         def add(self):
             dlg = AddDialog(self, self.cfg)
@@ -1136,6 +1208,12 @@ def main():
     if shots:
         def shoot():
             w.grab().save(os.path.join(shots, "main.png"))
+            if not signed_in():             # the sign-in screen: its "own Google app" dialog too
+                QTimer.singleShot(400, lambda: [x.grab().save(os.path.join(shots, "own.png")) or x.reject()
+                                                for x in app.topLevelWidgets() if isinstance(x, QDialog) and x.isVisible()])
+                QTimer.singleShot(900, w.quit)
+                w.own_app()
+                return
             d = AddDialog(w, w.cfg)
             d.show()
             first = d.tree.topLevelItem(1)
