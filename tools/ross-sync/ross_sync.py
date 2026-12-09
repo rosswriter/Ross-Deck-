@@ -1,0 +1,1139 @@
+#!/usr/bin/env python3
+"""Ross Sync: simple two-way sync between Google Drive and this computer.
+
+Folders or single files you choose on Google Drive (or, rarely, the whole Drive) are kept the same on both sides:
+what changes on one side is copied to the other, newer over older. A file changed on both sides between syncs keeps
+the newer version and saves the older beside it ("name.older copy1.docx"), so nothing is lost. Deletions go to the
+bin: Google Drive's bin for files deleted on Drive, and Ross Sync's "Kept copies" folder for files removed or
+replaced on this computer.
+
+Everything you sync lives under one home folder (~/Google Drive), laid out as on Drive; an item can be kept
+elsewhere if you choose. The syncing itself is done by rclone (bisync), which Ross Sync runs for you.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+APP = "Ross Sync"
+VERSION = "1.0.0"
+HOME = os.path.expanduser("~")
+CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ross-sync")
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "ross-sync")
+DATA_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"), "ross-sync")
+CONFIG = os.path.join(CONF_DIR, "config.json")
+RCLONE_CONF = os.path.join(CONF_DIR, "rclone.conf")
+KEPT = os.path.join(DATA_DIR, "Kept copies")
+REMOTE_NAME = "gdrive"
+
+
+# ------------------------------------------------------------------ the engine (no windows: the tests use it too)
+def rclone_bin():
+    for p in (os.environ.get("ROSS_SYNC_RCLONE"), "/usr/lib/ross-sync/rclone", shutil.which("rclone")):
+        if p and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def remote_root():
+    """Where Drive is: "gdrive:" (or, for the tests, a folder standing in for it)."""
+    return os.environ.get("ROSS_SYNC_REMOTE") or REMOTE_NAME + ":"
+
+
+def is_fake_remote():
+    return bool(os.environ.get("ROSS_SYNC_REMOTE"))
+
+
+def rpath(drive_path):
+    root = remote_root()
+    drive_path = (drive_path or "").strip("/")
+    if is_fake_remote():
+        return os.path.join(root, drive_path) if drive_path else root
+    return root + drive_path
+
+
+def glob_escape(name):
+    return re.sub(r"([\\*?\[\]{}])", r"\\\1", name)
+
+
+def load_config():
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        c = {}
+    c.setdefault("home", os.path.join(HOME, "Google Drive"))
+    c.setdefault("items", [])
+    c.setdefault("every", 5)               # minutes between syncs
+    c.setdefault("autostart", True)
+    c.setdefault("paused", False)
+    return c
+
+
+def save_config(c):
+    os.makedirs(CONF_DIR, exist_ok=True)
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(c, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, CONFIG)
+
+
+def signed_in():
+    if is_fake_remote():
+        return True
+    try:
+        with open(RCLONE_CONF, encoding="utf-8") as f:
+            t = f.read()
+    except OSError:
+        return False
+    return "[%s]" % REMOTE_NAME in t and "token" in t
+
+
+def base_cmd():
+    rc = rclone_bin()
+    if not rc:
+        raise RuntimeError("rclone is missing: reinstall Ross Sync.")
+    return [rc, "--config", RCLONE_CONF]
+
+
+def sign_in_cmd():
+    return base_cmd() + ["config", "create", REMOTE_NAME, "drive", "scope=drive", "config_is_local=true"]
+
+
+def sign_out():
+    try:
+        subprocess.run(base_cmd() + ["config", "delete", REMOTE_NAME], capture_output=True, timeout=30)
+    except Exception:       # noqa: BLE001
+        pass
+
+
+def list_drive(path):
+    """[{name, dir, size, time}] in a Drive folder (Google's own Docs and Sheets left out: they can't be synced)."""
+    out = subprocess.run(base_cmd() + ["lsjson", "--drive-skip-gdocs", "--no-mimetype", rpath(path)],
+                         capture_output=True, text=True, timeout=120)
+    if out.returncode:
+        raise RuntimeError(last_error(out.stderr) or "Couldn't read Google Drive.")
+    got = []
+    for e in json.loads(out.stdout or "[]"):
+        got.append({"name": e.get("Name", ""), "dir": bool(e.get("IsDir")), "size": e.get("Size", 0),
+                    "time": e.get("ModTime", "")})
+    got.sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    return got
+
+
+def drive_used():
+    """How much is on Drive, as text ("12.4 GiB"), or ""."""
+    try:
+        out = subprocess.run(base_cmd() + ["about", "--json", rpath("")], capture_output=True, text=True, timeout=60)
+        used = json.loads(out.stdout).get("used")
+        return human(used) if used else ""
+    except Exception:       # noqa: BLE001
+        return ""
+
+
+def human(n):
+    n = float(n or 0)
+    for unit in ("bytes", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return ("%d %s" % (n, unit)) if unit == "bytes" else ("%.1f %s" % (n, unit))
+        n /= 1024
+
+
+def last_error(text):
+    lines = [ln for ln in (text or "").splitlines() if "ERROR" in ln or "Failed" in ln or "error" in ln.lower()]
+    if not lines:
+        return ""
+    ln = lines[-1]
+    ln = re.sub(r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\s+", "", ln)
+    return ln.replace("ERROR : ", "").strip()[:300]
+
+
+def new_item(kind, drive, local):
+    name = os.path.basename(drive.rstrip("/")) or "Google Drive"
+    return {"id": uuid.uuid4().hex[:12], "kind": kind, "drive": drive.strip("/"), "local": local, "name": name,
+            "first_done": False, "last_sync": 0, "status": "new", "message": ""}
+
+
+def default_local(cfg, kind, drive):
+    """Where an item goes: under the home folder, laid out as on Drive."""
+    home = cfg["home"]
+    if kind == "whole":
+        return home
+    return os.path.join(home, *drive.strip("/").split("/"))
+
+
+def covered_by_whole(cfg, item):
+    """With the whole Drive synced into the home folder, an item inside it is synced with it."""
+    if item["kind"] == "whole":
+        return False
+    if not any(i["kind"] == "whole" for i in cfg["items"]):
+        return False
+    home = os.path.abspath(cfg["home"]) + os.sep
+    return os.path.abspath(item["local"]).startswith(home)
+
+
+def sync_cmd(cfg, item, resync=False, force=False):
+    """The rclone bisync command for an item: Drive is path 1, this computer path 2."""
+    kind = item["kind"]
+    work = os.path.join(STATE_DIR, "bisync", item["id"])
+    kept = os.path.join(KEPT, item["id"] + " " + re.sub(r"[/\\]", "_", item["name"]))[:240]
+    os.makedirs(work, exist_ok=True)
+    flags = ["--workdir", work, "--resilient", "--recover", "--max-lock", "5m",
+             "--conflict-resolve", "newer", "--conflict-loser", "num", "--conflict-suffix", "older copy",
+             "--suffix-keep-extension", "--create-empty-src-dirs", "--drive-skip-gdocs",
+             "--backup-dir2", kept, "-v", "--stats", "0"]
+    if kind == "file":
+        parent = os.path.dirname(item["drive"])
+        name = os.path.basename(item["drive"])
+        local_dir = os.path.dirname(item["local"])
+        flags += ["--include", "/" + glob_escape(name)]
+        p1, p2 = rpath(parent), local_dir
+    else:
+        p1, p2 = rpath(item["drive"] if kind == "folder" else ""), item["local"]
+        if kind == "whole":
+            # the other items kept elsewhere aren't in the home folder: nothing to leave out; Ross Sync's own
+            # files never are either
+            flags += ["--exclude", "/.ross-sync*"]
+    if resync:
+        flags += ["--resync", "--resync-mode", "newer"]
+    if force:
+        flags += ["--force"]
+    return base_cmd() + ["bisync", p1, p2] + flags, p2
+
+
+def needs_resync(text):
+    t = (text or "").lower()
+    return "--resync" in t and ("must run" in t or "cannot find prior" in t or "prior path1 or path2 listings" in t
+                                 or "bisync critical error" in t or "aborted" in t)
+
+
+def safety_stop(text):
+    """bisync stopped to be safe: every file changed, or too many to delete."""
+    t = text or ""
+    return "Safety abort" in t or "too many deletes" in t.lower()
+
+
+def few_changes(item, text):
+    """A single file, or only a handful of changes: bisync's "all files changed" stop is no warning sign then."""
+    if item["kind"] == "file":
+        return True
+    if "too many deletes" in (text or "").lower():
+        return False
+    n = sum(int(x) for x in re.findall(r"Path[12]:\s+(\d+) changes", re.sub(r"\x1b\[[0-9;]*m", "", text or "")))
+    return 0 < n <= 5
+
+
+def conflicts_in(text):
+    return len(re.findall(r"(?i)\bconflict\b.*(renam|winner|loser|newer)", text or "")) or \
+        len(re.findall(r"(?i)older copy\d", text or ""))
+
+
+def run_item(cfg, item, log=None):
+    """Sync one item now (blocking). Returns (ok, message, conflicts)."""
+    if covered_by_whole(cfg, item):
+        return True, "Synced with the whole Drive", 0
+    cmd, local = sync_cmd(cfg, item, resync=not item.get("first_done"))
+    os.makedirs(local, exist_ok=True)
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    text = out.stdout + out.stderr
+    if out.returncode and safety_stop(text) and (few_changes(item, text) or item.pop("force_once", False)):
+        cmd, _ = sync_cmd(cfg, item, resync=not item.get("first_done"), force=True)
+        out = subprocess.run(cmd, capture_output=True, text=True)
+        text += "\n--- again, allowed ---\n" + out.stdout + out.stderr
+    if out.returncode and item.get("first_done") and needs_resync(text):
+        # bisync lost its place (a crash, a change of filters): start afresh, newer over older, nothing deleted
+        cmd, _ = sync_cmd(cfg, item, resync=True)
+        out = subprocess.run(cmd, capture_output=True, text=True)
+        text += "\n--- started afresh ---\n" + out.stdout + out.stderr
+    if log:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(" ".join(cmd) + "\n\n" + text)
+    if out.returncode:
+        return False, last_error(text) or "Sync failed (exit %d)" % out.returncode, 0
+    item["first_done"] = True
+    item["last_sync"] = time.time()
+    return True, "", conflicts_in(text)
+
+
+def log_path(item):
+    return os.path.join(STATE_DIR, "logs", item["id"] + ".log")
+
+
+# ------------------------------------------------------------------ the window
+def main():
+    from PyQt6.QtCore import (QFileSystemWatcher, QObject, QProcess, QSize, Qt, QTimer, pyqtSignal)
+    from PyQt6.QtGui import (QBrush, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap)
+    from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+    from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
+                                 QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+                                 QScrollArea, QSpinBox, QSystemTrayIcon, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                                 QWidget, QStyle, QFormLayout)
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("ross-sync")
+    app.setApplicationDisplayName(APP)
+    app.setQuitOnLastWindowClosed(False)
+    app.setStyle("Fusion")
+
+    # one Ross Sync at a time: a second start shows the first
+    sock = QLocalSocket()
+    sock.connectToServer("ross-sync-" + str(os.getuid()))
+    if sock.waitForConnected(300):
+        sock.write(b"show")
+        sock.waitForBytesWritten(300)
+        return 0
+    QLocalServer.removeServer("ross-sync-" + str(os.getuid()))
+    server = QLocalServer()
+    server.listen("ross-sync-" + str(os.getuid()))
+
+    # light or dark, as the desktop is
+    def desktop_dark():
+        try:
+            return app.styleHints().colorScheme() == Qt.ColorScheme.Dark
+        except AttributeError:
+            pass
+        try:
+            out = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                                 capture_output=True, text=True, timeout=3).stdout
+            if "dark" in out:
+                return True
+            out = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"],
+                                 capture_output=True, text=True, timeout=3).stdout
+            return "dark" in out.lower()
+        except Exception:       # noqa: BLE001
+            return app.palette().color(QPalette.ColorRole.Window).lightness() < 128
+
+    DARK = os.environ.get("ROSS_SYNC_LOOK", "") == "dark" or (os.environ.get("ROSS_SYNC_LOOK", "") != "light"
+                                                               and desktop_dark())
+    if DARK:
+        pal = QPalette()
+        for role, c in ((QPalette.ColorRole.Window, "#26282b"), (QPalette.ColorRole.WindowText, "#e6e4df"),
+                        (QPalette.ColorRole.Base, "#303338"), (QPalette.ColorRole.AlternateBase, "#2b2d31"),
+                        (QPalette.ColorRole.Text, "#e6e4df"), (QPalette.ColorRole.Button, "#33363a"),
+                        (QPalette.ColorRole.ButtonText, "#e6e4df"), (QPalette.ColorRole.Highlight, "#3d6a96"),
+                        (QPalette.ColorRole.HighlightedText, "#ffffff"), (QPalette.ColorRole.ToolTipBase, "#33363a"),
+                        (QPalette.ColorRole.ToolTipText, "#e6e4df"), (QPalette.ColorRole.PlaceholderText, "#8a8a86"),
+                        (QPalette.ColorRole.Light, "#4a4d52"), (QPalette.ColorRole.Midlight, "#3e4146"),
+                        (QPalette.ColorRole.Mid, "#6a6d72"), (QPalette.ColorRole.Dark, "#7a7d82"),
+                        (QPalette.ColorRole.Shadow, "#111214")):
+            pal.setColor(role, QColor(c))
+        app.setPalette(pal)
+    C = {"ok": "#6cc08a" if DARK else "#2f7d4a", "busy": "#7fb0e0" if DARK else "#2d5f8b",
+         "warn": "#e0a060" if DARK else "#b0661c", "bad": "#e07c7c" if DARK else "#b03a3a",
+         "dim": "#9a9893" if DARK else "#777777", "line": "#3a3d42" if DARK else "#e1dfda",
+         "card": "#2b2d31" if DARK else "#fbfbfa", "main": "#3d6a96" if DARK else "#2d5f8b",
+         "btnline": "#55585e" if DARK else "#c9c6c0"}
+    app.setStyleSheet(f"""
+        QPushButton {{ padding: 6px 12px; border-radius: 6px; border: 1px solid {C['btnline']};
+                       background: {C['card']}; }}
+        QPushButton:hover {{ border-color: {C['main']}; }}
+        QPushButton:disabled {{ color: {C['dim']}; }}
+        QPushButton#main {{ background: {C['main']}; color: white; border: 1px solid {C['main']}; }}
+        QPushButton#main:disabled {{ background: {C['line']}; border-color: {C['line']}; color: {C['dim']}; }}
+        QTreeView::indicator {{ width: 15px; height: 15px; }}
+        QPushButton#link {{ border: none; background: transparent; color: {C['dim']}; padding: 2px 4px; }}
+        QPushButton#link:hover {{ color: {C['bad']}; text-decoration: underline; }}
+        QFrame#list {{ border: 1px solid {C['line']}; border-radius: 8px; background: {C['card']}; }}
+        QFrame#row {{ border-top: 1px solid {C['line']}; }}
+    """)
+
+    # ---------- icons, drawn (no picture files to go missing)
+    def sync_icon(colour, size=64, mark=None):
+        """Two arrows chasing each other round a circle (and a dot for the state)."""
+        import math
+        from PyQt6.QtCore import QPointF, QRectF
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        m = size * 0.2
+        rect = QRectF(m, m, size - 2 * m, size - 2 * m)
+        cx, cy, rr = rect.center().x(), rect.center().y(), rect.width() / 2
+        p.setPen(QPen(QColor(colour), size * 0.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+        for start in (20, 200):
+            p.drawArc(rect, start * 16, 140 * 16)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(colour)))
+        a = size * 0.14
+        for ang in (160, 340):               # the arrow heads at the arcs' ends, pointing round
+            r = math.radians(ang)
+            x, y = cx + rr * math.cos(r), cy - rr * math.sin(r)
+            tx, ty = -math.sin(r), -math.cos(r)        # the way round (anticlockwise on screen)
+            nx, ny = math.cos(r), -math.sin(r)
+            p.drawPolygon(QPointF(x + tx * a * 1.1, y + ty * a * 1.1), QPointF(x + nx * a, y + ny * a),
+                          QPointF(x - nx * a, y - ny * a))
+        if mark:
+            p.setBrush(QBrush(QColor(mark)))
+            p.setPen(QPen(QColor("white"), size * 0.04))
+            p.drawEllipse(QRectF(size * 0.6, size * 0.6, size * 0.36, size * 0.36))
+        p.end()
+        return QIcon(pm)
+
+    ICONS = {"ok": sync_icon("#3f8fd0", mark="#3aa860"), "busy": sync_icon("#3f8fd0"),
+             "warn": sync_icon("#3f8fd0", mark="#e0902a"), "bad": sync_icon("#3f8fd0", mark="#d04040"),
+             "paused": sync_icon("#8a8a86")}
+    app.setWindowIcon(sync_icon("#3f8fd0"))
+    style = app.style()
+    DIR_ICON = style.standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+    FILE_ICON = style.standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+    DRIVE_ICON = style.standardIcon(QStyle.StandardPixmap.SP_DriveNetIcon)
+
+    def ago(t):
+        if not t:
+            return "not yet"
+        s = int(time.time() - t)
+        if s < 60:
+            return "just now"
+        if s < 3600:
+            return "%d minute%s ago" % (s // 60, "" if s // 60 == 1 else "s")
+        if s < 86400:
+            return "%d hour%s ago" % (s // 3600, "" if s // 3600 == 1 else "s")
+        return time.strftime("%d %b, %H:%M", time.localtime(t))
+
+    def tilde(p):
+        return "~" + p[len(HOME):] if p == HOME or p.startswith(HOME + os.sep) else p
+
+    def write_autostart(on):
+        d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "autostart")
+        f = os.path.join(d, "ross-sync.desktop")
+        if on:
+            os.makedirs(d, exist_ok=True)
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write("[Desktop Entry]\nType=Application\nName=Ross Sync\nExec=ross-sync --tray\n"
+                         "Icon=ross-sync\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n")
+        elif os.path.exists(f):
+            os.remove(f)
+
+    # ---------- the syncing, one item at a time, in the background
+    class Syncer(QObject):
+        changed = pyqtSignal()
+
+        def __init__(self, cfg):
+            super().__init__()
+            self.cfg = cfg
+            self.queue = []
+            self.proc = None
+            self.current = None
+            self.resyncing = False
+            self.text = ""
+
+        def busy(self):
+            return self.proc is not None
+
+        def enqueue(self, items):
+            for it in items:
+                if it["id"] not in [q["id"] for q in self.queue] and (not self.current or self.current["id"] != it["id"]):
+                    self.queue.append(it)
+                    if it.get("status") not in ("syncing",):
+                        it["status"] = "waiting"
+            self.changed.emit()
+            self.next()
+
+        def next(self):
+            if self.proc or not self.queue or self.cfg.get("paused"):
+                return
+            it = self.queue.pop(0)
+            if not any(i["id"] == it["id"] for i in self.cfg["items"]):
+                return self.next()
+            if not signed_in():
+                it["status"], it["message"] = "bad", "Not signed in to Google Drive"
+                self.changed.emit()
+                return self.next()
+            if covered_by_whole(self.cfg, it):
+                it["status"], it["message"], it["last_sync"] = "ok", "Synced with the whole Drive", time.time()
+                self.changed.emit()
+                return self.next()
+            self.current = it
+            self.resyncing = not it.get("first_done")
+            self.forced = bool(it.pop("force_once", False))
+            self.text = ""
+            self.start(self.resyncing, self.forced)
+
+        def start(self, resync, force=False):
+            it = self.current
+            try:
+                cmd, local = sync_cmd(self.cfg, it, resync=resync, force=force)
+                os.makedirs(local, exist_ok=True)
+            except Exception as e:      # noqa: BLE001
+                it["status"], it["message"] = "bad", str(e)
+                self.current = None
+                self.changed.emit()
+                return self.next()
+            it["status"], it["message"] = "syncing", ""
+            self.cmd = cmd
+            self.proc = QProcess(self)
+            self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+            self.proc.readyReadStandardOutput.connect(self.read)
+            self.proc.finished.connect(self.done)
+            self.proc.start(cmd[0], cmd[1:])
+            self.changed.emit()
+
+        def read(self):
+            self.text += bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
+
+        def done(self, code, _status):
+            self.read()
+            it = self.current
+            self.proc.deleteLater()
+            self.proc = None
+            if code and not self.forced and safety_stop(self.text) and few_changes(it, self.text):
+                self.forced = True
+                self.text += "\n--- again, allowed ---\n"
+                return self.start(self.resyncing, True)
+            if code and not self.resyncing and needs_resync(self.text):
+                self.resyncing = True
+                self.text += "\n--- started afresh ---\n"
+                return self.start(True)
+            try:
+                os.makedirs(os.path.dirname(log_path(it)), exist_ok=True)
+                with open(log_path(it), "w", encoding="utf-8") as f:
+                    f.write(" ".join(self.cmd) + "\n\n" + self.text)
+            except OSError:
+                pass
+            if code:
+                it["status"], it["message"] = "bad", last_error(self.text) or "Sync failed (exit %d)" % code
+                if safety_stop(self.text):
+                    it["message"] = ("Stopped to be safe: a great many files changed or would be deleted at once. "
+                                     "If that's what you meant, open this and press Sync Anyway.")
+                    it["safety"] = True
+            else:
+                it["first_done"] = True
+                it["last_sync"] = time.time()
+                it.pop("safety", None)
+                n = conflicts_in(self.text)
+                it["status"] = "warn" if n else "ok"
+                it["message"] = ("Changed on both sides · newer kept, older saved beside it" if n else "")
+            self.current = None
+            save_config(self.cfg)
+            self.changed.emit()
+            self.next()
+
+        def stop(self):
+            self.queue.clear()
+            if self.proc:
+                self.proc.terminate()
+                if not self.proc.waitForFinished(5000):
+                    self.proc.kill()
+
+    # ---------- Add from Google Drive
+    class AddDialog(QDialog):
+        def __init__(self, parent, cfg):
+            super().__init__(parent)
+            self.cfg = cfg
+            self.setWindowTitle("Add from Google Drive")
+            self.resize(560, 560)
+            lay = QVBoxLayout(self)
+            lay.addWidget(QLabel("Tick the folders and files to keep in sync, both ways:"))
+            self.tree = QTreeWidget()
+            self.tree.setHeaderHidden(True)
+            self.tree.setUniformRowHeights(True)
+            self.tree.itemExpanded.connect(self.expand)
+            self.tree.itemChanged.connect(self.ticked)
+            lay.addWidget(self.tree, 1)
+            note = QLabel("Google Docs and Sheets made in Google's own editor aren't listed: they can't be synced "
+                          "as files. (Download one as a Word file on Drive, and that file can be.)")
+            note.setWordWrap(True)
+            note.setStyleSheet("color: %s; font-size: 12px;" % C["dim"])
+            lay.addWidget(note)
+            row = QHBoxLayout()
+            row.addWidget(QLabel("Keep on this computer in"))
+            self.where = QLineEdit(tilde(cfg["home"]) + "  (as on Drive)")
+            self.where.setReadOnly(True)
+            row.addWidget(self.where, 1)
+            ch = QPushButton("Change…")
+            ch.clicked.connect(self.change)
+            row.addWidget(ch)
+            lay.addLayout(row)
+            self.other = None
+            bot = QHBoxLayout()
+            self.count = QLabel("Nothing chosen")
+            self.count.setStyleSheet("color: %s;" % C["dim"])
+            bot.addWidget(self.count, 1)
+            cancel = QPushButton("Cancel")
+            cancel.clicked.connect(self.reject)
+            self.add = QPushButton("Add")
+            self.add.setObjectName("main")
+            self.add.setEnabled(False)
+            self.add.clicked.connect(self.accept)
+            bot.addWidget(cancel)
+            bot.addWidget(self.add)
+            lay.addLayout(bot)
+            self.fill(self.tree.invisibleRootItem(), "")
+
+        def fill(self, parent, path):
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                entries = list_drive(path)
+            except Exception as e:      # noqa: BLE001
+                QApplication.restoreOverrideCursor()
+                err = QTreeWidgetItem(["Couldn't read this folder: " + str(e)])
+                parent.addChild(err)
+                return
+            QApplication.restoreOverrideCursor()
+            self.tree.blockSignals(True)
+            have = {i["drive"] for i in self.cfg["items"]}
+            for e in entries:
+                p = (path + "/" + e["name"]).strip("/")
+                it = QTreeWidgetItem([e["name"]])
+                it.setIcon(0, DIR_ICON if e["dir"] else FILE_ICON)
+                it.setData(0, Qt.ItemDataRole.UserRole, (p, e["dir"]))
+                if p in have:
+                    it.setText(0, e["name"] + "   (synced)")
+                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+                    it.setForeground(0, QBrush(QColor(C["dim"])))
+                else:
+                    it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    it.setCheckState(0, Qt.CheckState.Unchecked)
+                if e["dir"]:
+                    it.addChild(QTreeWidgetItem(["…"]))
+                parent.addChild(it)
+            if not entries and parent is not self.tree.invisibleRootItem():
+                parent.addChild(QTreeWidgetItem(["(empty)"]))
+            self.tree.blockSignals(False)
+
+        def expand(self, it):
+            if it.childCount() == 1 and it.child(0).text(0) == "…":
+                it.takeChild(0)
+                self.fill(it, it.data(0, Qt.ItemDataRole.UserRole)[0])
+
+        def ticked(self, _it, _col):
+            n = len(self.chosen())
+            self.count.setText("%d chosen · synced both ways" % n if n else "Nothing chosen")
+            self.add.setEnabled(bool(n))
+
+        def chosen(self):
+            got = []
+
+            def walk(it):
+                for k in range(it.childCount()):
+                    c = it.child(k)
+                    d = c.data(0, Qt.ItemDataRole.UserRole)
+                    if d and c.flags() & Qt.ItemFlag.ItemIsUserCheckable and c.checkState(0) == Qt.CheckState.Checked:
+                        got.append(d)
+                    else:
+                        walk(c)
+            walk(self.tree.invisibleRootItem())
+            return got
+
+        def change(self):
+            d = QFileDialog.getExistingDirectory(self, "Keep these in…", self.other or HOME)
+            if d:
+                self.other = d
+                self.where.setText(tilde(d))
+
+    # ---------- settings
+    class SettingsDialog(QDialog):
+        def __init__(self, parent, cfg):
+            super().__init__(parent)
+            self.cfg = cfg
+            self.setWindowTitle("Ross Sync Settings")
+            lay = QVBoxLayout(self)
+            form = QFormLayout()
+            hrow = QHBoxLayout()
+            self.home = QLineEdit(cfg["home"])
+            hrow.addWidget(self.home, 1)
+            b = QPushButton("Change…")
+            b.clicked.connect(self.pick)
+            hrow.addWidget(b)
+            form.addRow("Home folder:", hrow)
+            self.every = QSpinBox()
+            self.every.setRange(1, 120)
+            self.every.setValue(int(cfg.get("every", 5)))
+            self.every.setSuffix(" minutes")
+            form.addRow("Sync every:", self.every)
+            self.auto = QCheckBox("Start Ross Sync when I log in")
+            self.auto.setChecked(bool(cfg.get("autostart", True)))
+            form.addRow("", self.auto)
+            lay.addLayout(form)
+            note = QLabel("Changing the home folder applies to what you add from now on; items already "
+                          "synced stay where they are.")
+            note.setWordWrap(True)
+            note.setStyleSheet("color: %s; font-size: 12px;" % C["dim"])
+            lay.addWidget(note)
+            row = QHBoxLayout()
+            kept = QPushButton("Open Kept Copies")
+            kept.setToolTip("Files removed or replaced on this computer by a sync are kept here.")
+            kept.clicked.connect(lambda: (os.makedirs(KEPT, exist_ok=True), subprocess.Popen(["xdg-open", KEPT])))
+            row.addWidget(kept)
+            out = QPushButton("Sign Out of Google Drive")
+            out.clicked.connect(self.sign_out)
+            out.setVisible(not is_fake_remote())
+            row.addWidget(out)
+            row.addStretch(1)
+            lay.addLayout(row)
+            bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            bb.accepted.connect(self.accept)
+            bb.rejected.connect(self.reject)
+            lay.addWidget(bb)
+            self.signed_out = False
+
+        def pick(self):
+            d = QFileDialog.getExistingDirectory(self, "Home folder", self.home.text())
+            if d:
+                self.home.setText(d)
+
+        def sign_out(self):
+            if QMessageBox.question(self, "Sign Out", "Sign out of Google Drive? Syncing stops until you sign in "
+                                    "again. Your files stay where they are.") == QMessageBox.StandardButton.Yes:
+                sign_out()
+                self.signed_out = True
+                self.accept()
+
+    # ---------- the main window
+    class Main(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.cfg = load_config()
+            for it in self.cfg["items"]:
+                if it.get("status") in ("syncing", "waiting"):
+                    it["status"] = "ok" if it.get("first_done") else "new"
+            self.setWindowTitle(APP)
+            self.resize(660, 470)
+            self.syncer = Syncer(self.cfg)
+            self.syncer.changed.connect(self.refresh)
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(16, 14, 16, 14)
+            top = QHBoxLayout()
+            self.status = QLabel()
+            f = self.status.font()
+            f.setPointSizeF(f.pointSizeF() * 1.05)
+            self.status.setFont(f)
+            top.addWidget(self.status, 1)
+            gear = QPushButton("Settings…")
+            gear.clicked.connect(self.settings)
+            top.addWidget(gear)
+            lay.addLayout(top)
+            self.listbox = QFrame()
+            self.listbox.setObjectName("list")
+            self.rows = QVBoxLayout(self.listbox)
+            self.rows.setContentsMargins(0, 0, 0, 0)
+            self.rows.setSpacing(0)
+            sc = QScrollArea()
+            sc.setWidgetResizable(True)
+            sc.setFrameShape(QFrame.Shape.NoFrame)
+            sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            holder = QWidget()
+            hl = QVBoxLayout(holder)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.addWidget(self.listbox)
+            hl.addStretch(1)
+            sc.setWidget(holder)
+            lay.addWidget(sc, 1)
+            bot = QHBoxLayout()
+            self.addb = QPushButton("Add from Google Drive…")
+            self.addb.setObjectName("main")
+            self.addb.clicked.connect(self.add)
+            self.syncb = QPushButton("Sync Now")
+            self.syncb.clicked.connect(lambda: self.sync_all(force=True))
+            self.pauseb = QPushButton()
+            self.pauseb.clicked.connect(self.toggle_pause)
+            self.wholeb = QPushButton("Whole Drive…")
+            self.wholeb.clicked.connect(self.whole)
+            bot.addWidget(self.addb)
+            bot.addWidget(self.syncb)
+            bot.addStretch(1)
+            bot.addWidget(self.pauseb)
+            bot.addWidget(self.wholeb)
+            lay.addLayout(bot)
+            self.signin_btn = None
+
+            # changes on this computer: synced soon after; Drive's changes: every few minutes
+            self.watcher = QFileSystemWatcher(self)
+            self.watcher.directoryChanged.connect(self.local_change)
+            self.soon = {}
+            self.soon_timer = QTimer(self)
+            self.soon_timer.setSingleShot(True)
+            self.soon_timer.timeout.connect(self.sync_soon)
+            self.timer = QTimer(self)
+            self.timer.timeout.connect(lambda: self.sync_all())
+            self.timer.start(max(1, int(self.cfg.get("every", 5))) * 60 * 1000)
+            self.tick = QTimer(self)
+            self.tick.timeout.connect(self.refresh)
+            self.tick.start(30000)
+
+            self.tray = None
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                self.tray = QSystemTrayIcon(ICONS["ok"], self)
+                m = QMenu()
+                m.addAction("Open Ross Sync", self.show_me)
+                m.addAction("Sync Now", lambda: self.sync_all(force=True))
+                self.tray_pause = m.addAction("Pause", self.toggle_pause)
+                m.addSeparator()
+                m.addAction("Quit", self.quit)
+                self.tray.setContextMenu(m)
+                self.tray.activated.connect(lambda r: self.show_me() if r in (
+                    QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick) else None)
+                self.tray.show()
+            server.newConnection.connect(self.other_start)
+            write_autostart(bool(self.cfg.get("autostart", True)))
+            self.refresh()
+            self.watch()
+            QTimer.singleShot(1500, lambda: self.sync_all())
+
+        # --- the list
+        def refresh(self):
+            while self.rows.count():
+                w = self.rows.takeAt(0).widget()
+                if w:
+                    w.deleteLater()
+            items = self.cfg["items"]
+            if not signed_in():
+                self.rows.addWidget(self.signin_row())
+            elif not items:
+                e = QLabel("Nothing synced yet.\n\nPress “Add from Google Drive…” and tick the folders or files "
+                           "to keep the same here and on Drive.")
+                e.setWordWrap(True)
+                e.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                e.setStyleSheet("color: %s; padding: 40px 20px;" % C["dim"])
+                self.rows.addWidget(e)
+            for k, it in enumerate(items):
+                self.rows.addWidget(self.row(it, k))
+            self.addb.setEnabled(signed_in())
+            self.wholeb.setEnabled(signed_in() and not any(i["kind"] == "whole" for i in items))
+            self.syncb.setEnabled(signed_in() and bool(items))
+            paused = bool(self.cfg.get("paused"))
+            self.pauseb.setText("Resume" if paused else "Pause")
+            # the line at the top, and the tray
+            st = [i.get("status") for i in items]
+            if not signed_in():
+                txt, col, ic = "Not signed in to Google Drive", C["warn"], "warn"
+            elif paused:
+                txt, col, ic = "⏸ Paused · nothing syncs until you resume", C["dim"], "paused"
+            elif self.syncer.busy() or "waiting" in st or "syncing" in st:
+                txt, col, ic = "⟳ Syncing…", C["busy"], "busy"
+            elif "bad" in st:
+                txt, col, ic = "⚠ Something couldn't sync · see below", C["bad"], "bad"
+            elif not items:
+                txt, col, ic = "", C["dim"], "ok"
+            else:
+                last = max([i.get("last_sync") or 0 for i in items] or [0])
+                txt, col, ic = "● All up to date · last synced " + ago(last), C["ok"], "ok"
+            self.status.setText(txt)
+            self.status.setStyleSheet("color: %s;" % col)
+            if self.tray:
+                self.tray.setIcon(ICONS[ic])
+                self.tray.setToolTip("Ross Sync · " + (txt.lstrip("●⟳⚠⏸ ") or "ready"))
+                self.tray_pause.setText("Resume" if paused else "Pause")
+
+        def signin_row(self):
+            w = QWidget()
+            l = QVBoxLayout(w)
+            l.setContentsMargins(24, 30, 24, 30)
+            t = QLabel("<b>Sign in to Google Drive</b><br><br>Ross Sync opens Google's sign-in page in your browser. "
+                       "Sign in and allow access; then come back here.")
+            t.setWordWrap(True)
+            t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            l.addWidget(t)
+            b = QPushButton("Sign In…")
+            b.setObjectName("main")
+            b.clicked.connect(self.sign_in)
+            l.addWidget(b, 0, Qt.AlignmentFlag.AlignCenter)
+            self.signin_note = QLabel("")
+            self.signin_note.setWordWrap(True)
+            self.signin_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.signin_note.setOpenExternalLinks(True)
+            self.signin_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            l.addWidget(self.signin_note)
+            return w
+
+        def row(self, it, k):
+            fr = QFrame()
+            if k:
+                fr.setObjectName("row")
+            h = QHBoxLayout(fr)
+            h.setContentsMargins(12, 9, 10, 9)
+            ic = QLabel()
+            ic.setPixmap((DRIVE_ICON if it["kind"] == "whole" else DIR_ICON if it["kind"] == "folder" else FILE_ICON)
+                         .pixmap(QSize(22, 22)))
+            h.addWidget(ic)
+            v = QVBoxLayout()
+            v.setSpacing(1)
+            n = QLabel(it["name"] if it["kind"] != "whole" else "The whole of Google Drive")
+            f = n.font()
+            f.setBold(True)
+            n.setFont(f)
+            v.addWidget(n)
+            drive = "Drive: " + (it["drive"] or "My Drive")
+            p = QLabel(drive + "  ⇄  " + tilde(it["local"]))
+            p.setStyleSheet("color: %s; font-size: 12px;" % C["dim"])
+            p.setToolTip(drive + "  ⇄  " + it["local"])
+            p.setMinimumWidth(40)
+            from PyQt6.QtWidgets import QSizePolicy
+            p.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            n.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            v.addWidget(p)
+            h.addLayout(v, 1)
+            s = it.get("status") or "new"
+            if self.cfg.get("paused") and s not in ("bad",):
+                txt, col = "⏸ Paused", C["dim"]
+            elif s == "syncing":
+                txt, col = "⟳ Syncing…", C["busy"]
+            elif s == "waiting":
+                txt, col = "⟳ Waiting…", C["busy"]
+            elif s == "bad":
+                txt, col = "⚠ Couldn't sync", C["bad"]
+            elif s == "warn":
+                txt, col = "⚠ Changed on both · older kept", C["warn"]
+            elif s == "new":
+                txt, col = "Not synced yet", C["dim"]
+            else:
+                txt, col = "✓ Up to date", C["ok"]
+            st = QPushButton(txt)
+            st.setObjectName("link")
+            st.setStyleSheet("color: %s; text-align: left;" % col)
+            st.setToolTip((it.get("message") or "") + ("\n" if it.get("message") else "") +
+                          "Last synced " + ago(it.get("last_sync")) + ". Click for details.")
+            st.clicked.connect(lambda _=False, i=it: self.details(i))
+            st.setMinimumWidth(170)
+            h.addWidget(st)
+            op = QPushButton("Open")
+            op.setObjectName("link")
+            op.setToolTip("Open it on this computer")
+            op.clicked.connect(lambda _=False, i=it: subprocess.Popen(
+                ["xdg-open", i["local"] if i["kind"] != "file" else os.path.dirname(i["local"])]))
+            h.addWidget(op)
+            rm = QPushButton("Remove")
+            rm.setObjectName("link")
+            rm.setToolTip("Stop syncing it (its files stay here and on Drive)")
+            rm.clicked.connect(lambda _=False, i=it: self.remove(i))
+            h.addWidget(rm)
+            return fr
+
+        def details(self, it):
+            d = QDialog(self)
+            d.setWindowTitle(it["name"])
+            d.resize(640, 420)
+            l = QVBoxLayout(d)
+            msg = it.get("message") or ("Up to date." if it.get("status") == "ok" else "")
+            head = QLabel("<b>%s</b><br>Drive: %s<br>This computer: %s<br>Last synced %s.%s" % (
+                it["name"], it["drive"] or "My Drive", it["local"], ago(it.get("last_sync")),
+                ("<br><br>" + msg) if msg else ""))
+            head.setWordWrap(True)
+            head.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            l.addWidget(head)
+            log = QPlainTextEdit()
+            log.setReadOnly(True)
+            try:
+                with open(log_path(it), encoding="utf-8") as f:
+                    log.setPlainText(f.read()[-60000:])
+            except OSError:
+                log.setPlainText("(No sync recorded yet.)")
+            log.setFont(QFont("monospace", 9))
+            l.addWidget(log, 1)
+            row = QHBoxLayout()
+            again = QPushButton("Sync This Now")
+            again.clicked.connect(lambda: (d.accept(), self.syncer.enqueue([it])))
+            row.addWidget(again)
+            if it.get("safety"):
+                anyway = QPushButton("Sync Anyway")
+                anyway.setToolTip("Sync even though a great many files changed or would be deleted")
+                anyway.clicked.connect(lambda: (d.accept(), it.__setitem__("force_once", True), self.syncer.enqueue([it])))
+                row.addWidget(anyway)
+            row.addStretch(1)
+            close = QPushButton("Close")
+            close.clicked.connect(d.accept)
+            row.addWidget(close)
+            l.addLayout(row)
+            d.exec()
+
+        # --- actions
+        def sign_in(self):
+            self.signin_note.setText("Waiting for you to sign in in your browser…")
+            self.sproc = QProcess(self)
+            self.sproc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+            self.stext = ""
+
+            def read():
+                self.stext += bytes(self.sproc.readAllStandardOutput()).decode("utf-8", "replace")
+                m = re.search(r"(http://127\.0\.0\.1:\d+/auth\?state=\S+)", self.stext)
+                if m:
+                    self.signin_note.setText("Waiting for you to sign in in your browser…<br><br>If no browser "
+                                             "opened, open this link in one:<br><a href='%s'>%s</a>" % (m.group(1),
+                                                                                                         m.group(1)))
+
+            def done(code, _s):
+                if code == 0 and signed_in():
+                    self.refresh()
+                    if self.tray:
+                        self.tray.showMessage(APP, "Signed in to Google Drive.", ICONS["ok"], 4000)
+                else:
+                    self.refresh()
+                    QMessageBox.warning(self, "Sign In", "Signing in didn't finish.\n\n" + (last_error(self.stext) or
+                                                                                         self.stext[-400:]))
+            self.sproc.readyReadStandardOutput.connect(read)
+            self.sproc.finished.connect(done)
+            os.makedirs(CONF_DIR, exist_ok=True)
+            cmd = sign_in_cmd()
+            self.sproc.start(cmd[0], cmd[1:])
+
+        def add(self):
+            dlg = AddDialog(self, self.cfg)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            added = []
+            for path, is_dir in dlg.chosen():
+                kind = "folder" if is_dir else "file"
+                local = os.path.join(dlg.other, os.path.basename(path)) if dlg.other else default_local(self.cfg, kind, path)
+                it = new_item(kind, path, local)
+                self.cfg["items"].append(it)
+                added.append(it)
+            save_config(self.cfg)
+            self.refresh()
+            self.watch()
+            self.syncer.enqueue(added)
+
+        def whole(self):
+            used = drive_used()
+            if QMessageBox.question(
+                    self, "The Whole of Google Drive",
+                    "Keep the whole of your Google Drive in sync with\n%s ?\n\nThe first sync copies everything%s, "
+                    "which can take a long time and needs that much free space here." % (
+                        self.cfg["home"], (" (" + used + " on Drive)") if used else "")) != QMessageBox.StandardButton.Yes:
+                return
+            it = new_item("whole", "", default_local(self.cfg, "whole", ""))
+            self.cfg["items"].append(it)
+            save_config(self.cfg)
+            self.refresh()
+            self.watch()
+            self.syncer.enqueue([it])
+
+        def remove(self, it):
+            name = it["name"] if it["kind"] != "whole" else "the whole of Google Drive"
+            if QMessageBox.question(self, "Remove", "Stop syncing “%s”?\n\nIts files stay where they are, on this "
+                                    "computer and on Drive." % name) != QMessageBox.StandardButton.Yes:
+                return
+            if self.syncer.current and self.syncer.current["id"] == it["id"]:
+                self.syncer.stop()
+            self.cfg["items"] = [i for i in self.cfg["items"] if i["id"] != it["id"]]
+            self.syncer.queue = [q for q in self.syncer.queue if q["id"] != it["id"]]
+            shutil.rmtree(os.path.join(STATE_DIR, "bisync", it["id"]), ignore_errors=True)
+            save_config(self.cfg)
+            self.refresh()
+            self.watch()
+
+        def toggle_pause(self):
+            self.cfg["paused"] = not self.cfg.get("paused")
+            save_config(self.cfg)
+            if self.cfg["paused"]:
+                self.syncer.stop()
+            self.refresh()
+            if not self.cfg["paused"]:
+                self.sync_all(force=True)
+
+        def sync_all(self, force=False):
+            if self.cfg.get("paused") or not signed_in():
+                return
+            self.syncer.enqueue(list(self.cfg["items"]))
+
+        def settings(self):
+            d = SettingsDialog(self, self.cfg)
+            if d.exec() != QDialog.DialogCode.Accepted:
+                return
+            if d.signed_out:
+                self.syncer.stop()
+                self.refresh()
+                return
+            self.cfg["home"] = os.path.abspath(os.path.expanduser(d.home.text().strip() or self.cfg["home"]))
+            self.cfg["every"] = d.every.value()
+            self.cfg["autostart"] = d.auto.isChecked()
+            write_autostart(self.cfg["autostart"])
+            self.timer.start(self.cfg["every"] * 60 * 1000)
+            save_config(self.cfg)
+            self.refresh()
+
+        # --- changes made on this computer
+        def watch(self):
+            old = self.watcher.directories()
+            if old:
+                self.watcher.removePaths(old)
+            self.dir_item = {}
+            budget = 4000
+            for it in self.cfg["items"]:
+                top = it["local"] if it["kind"] != "file" else os.path.dirname(it["local"])
+                if not os.path.isdir(top):
+                    continue
+                for root, dirs, _files in os.walk(top):
+                    dirs[:] = [d for d in dirs if not d.startswith(".")]
+                    self.dir_item.setdefault(root, []).append(it["id"])
+                    budget -= 1
+                    if budget <= 0 or it["kind"] == "file":
+                        break
+                if budget <= 0:
+                    break
+            if self.dir_item:
+                self.watcher.addPaths(list(self.dir_item))
+
+        def local_change(self, path):
+            if self.syncer.busy():
+                return          # the sync's own changes (and anything else: the next sync finds it)
+            for iid in self.dir_item.get(path, []):
+                self.soon[iid] = True
+            self.soon_timer.start(15000)
+
+        def sync_soon(self):
+            ids, self.soon = self.soon, {}
+            items = [i for i in self.cfg["items"] if i["id"] in ids]
+            if items and not self.cfg.get("paused"):
+                self.syncer.enqueue(items)
+            QTimer.singleShot(3000, self.watch)
+
+        # --- windows
+        def other_start(self):
+            c = server.nextPendingConnection()
+            if c:
+                c.readyRead.connect(lambda: self.show_me())
+
+        def show_me(self):
+            self.show()
+            self.raise_()
+            self.activateWindow()
+
+        def closeEvent(self, e):
+            if self.tray:
+                e.ignore()
+                self.hide()
+                if not getattr(self, "told", False):
+                    self.told = True
+                    self.tray.showMessage(APP, "Ross Sync keeps syncing in the background. Its icon is here.",
+                                          ICONS["ok"], 4000)
+            else:
+                e.accept()
+                self.quit()
+
+        def quit(self):
+            self.syncer.stop()
+            save_config(self.cfg)
+            app.quit()
+
+    w = Main()
+    if "--tray" not in sys.argv or not w.tray:
+        w.show()
+    shots = os.environ.get("ROSS_SYNC_TEST_SHOTS")         # (the tests: pictures of the windows, then quit)
+    if shots:
+        def shoot():
+            w.grab().save(os.path.join(shots, "main.png"))
+            d = AddDialog(w, w.cfg)
+            d.show()
+            first = d.tree.topLevelItem(1)
+            if first:
+                d.tree.expandItem(first)
+                for k in range(first.childCount()):
+                    c = first.child(k)
+                    if c.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                        c.setCheckState(0, Qt.CheckState.Checked)
+                        break
+            QTimer.singleShot(500, lambda: (d.grab().save(os.path.join(shots, "add.png")), d.reject(), w.quit()))
+        QTimer.singleShot(int(os.environ.get("ROSS_SYNC_TEST_WAIT", "6000")), shoot)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    if "--version" in sys.argv:
+        print(APP, VERSION)
+        sys.exit(0)
+    sys.exit(main())

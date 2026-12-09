@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ross Sync
+GenericName=Google Drive Sync
+Comment=Keep chosen Google Drive folders and files the same on this computer, both ways
+Exec=ross-sync
+Icon=ross-sync
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=Google Drive;sync;bisync;cloud;
+StartupWMClass=ross-sync

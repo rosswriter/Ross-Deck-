@@ -1,0 +1,99 @@
+# Ross Sync (tools/ross-sync): simple two-way Google Drive sync for Linux, with rclone bundled. A .deb for AMD64 and
+# one for ARM64, each with the official rclone release for it (its checksum checked). Each package is installed on
+# clean Debian 13, Ubuntu 24.04 and Ubuntu 22.04 systems of its own kind, its syncing tested (a folder standing in
+# for Google Drive) and its window opened, before it is published as the release "ross-sync" of this repository.
+
+name: Ross Sync packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ross-sync.yml
+      - tools/ross-sync/**
+
+permissions:
+  contents: write
+
+env:
+  RCLONE_VERSION: v1.76.0
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch rclone (official release, checksum checked)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir rc && cd rc
+          for a in amd64 arm64; do
+            f=rclone-$RCLONE_VERSION-linux-$a.zip
+            curl -fsSLO "https://downloads.rclone.org/$RCLONE_VERSION/$f" || gh release download "$RCLONE_VERSION" -R rclone/rclone -p "$f"
+          done
+          curl -fsSLO "https://downloads.rclone.org/$RCLONE_VERSION/SHA256SUMS" || gh release download "$RCLONE_VERSION" -R rclone/rclone -p SHA256SUMS
+          grep -E "linux-(amd64|arm64)\.zip" SHA256SUMS | sha256sum -c -
+          for a in amd64 arm64; do unzip -q rclone-$RCLONE_VERSION-linux-$a.zip; mv rclone-$RCLONE_VERSION-linux-$a/rclone rclone-$a; done
+          ./rclone-amd64 version | head -1
+      - name: Build the packages
+        run: |
+          for a in amd64 arm64; do sh tools/ross-sync/build-deb.sh $a rc/rclone-$a built; done
+          for f in built/*.deb; do dpkg-deb --info "$f" | sed -n '/Package:/,/Description:/p'; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ross-sync-debs
+          path: built/*.deb
+          if-no-files-found: error
+
+  test:
+    needs: deb
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ['debian:13', 'ubuntu:24.04', 'ubuntu:22.04']
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ross-sync-debs
+          path: built
+      - name: Install on a clean system
+        run: |
+          apt-get update
+          a=$(dpkg --print-architecture)
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./built/ross-sync_*_$a.deb xvfb xauth
+          ross-sync --version
+          /usr/lib/ross-sync/rclone version | head -1
+      - name: Syncing (a folder standing in for Google Drive)
+        run: ROSS_SYNC_RCLONE=/usr/lib/ross-sync/rclone python3 tools/ross-sync/test_engine.py
+      - name: The window opens
+        run: |
+          set -e
+          T=$(mktemp -d); mkdir -p "$T/Drive/Writing" "$T/shots"; echo x > "$T/Drive/Writing/a.docx"
+          HOME=$T ROSS_SYNC_REMOTE=$T/Drive ROSS_SYNC_RCLONE=/usr/lib/ross-sync/rclone ROSS_SYNC_TEST_SHOTS=$T/shots \
+            ROSS_SYNC_TEST_WAIT=3000 timeout 120 xvfb-run -a ross-sync
+          ls -la "$T/shots"; test -s "$T/shots/main.png"; test -s "$T/shots/add.png"
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ross-sync-debs
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum *.deb > SHA256SUMS
+          tag=ross-sync
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
+            --title "Ross Sync" --notes "Ross Sync: simple two-way Google Drive sync. ross-sync_*_amd64.deb for PCs (AMD64), ross-sync_*_arm64.deb for ARM64 (the Lenovo laptop, Linux Lab). Built from $GITHUB_SHA."
