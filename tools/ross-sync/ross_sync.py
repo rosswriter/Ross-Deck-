@@ -20,7 +20,7 @@ import time
 import uuid
 
 APP = "Ross Sync"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 HOME = os.path.expanduser("~")
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ross-sync")
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "ross-sync")
@@ -294,11 +294,11 @@ def main():
     W = QtWidgets
     (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
      QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSystemTrayIcon, QTreeWidget, QTreeWidgetItem,
-     QVBoxLayout, QWidget, QStyle, QFormLayout, QSizePolicy) = (
+     QVBoxLayout, QWidget, QStyle, QFormLayout, QSizePolicy, QInputDialog) = (
         W.QApplication, W.QCheckBox, W.QDialog, W.QDialogButtonBox, W.QFileDialog, W.QFrame, W.QHBoxLayout, W.QLabel,
         W.QLineEdit, W.QMenu, W.QMessageBox, W.QPlainTextEdit, W.QPushButton, W.QScrollArea, W.QSpinBox,
         W.QSystemTrayIcon, W.QTreeWidget, W.QTreeWidgetItem, W.QVBoxLayout, W.QWidget, W.QStyle, W.QFormLayout,
-        W.QSizePolicy)
+        W.QSizePolicy, W.QInputDialog)
 
     app = QApplication(sys.argv)
     app.setApplicationName("ross-sync")
@@ -545,6 +545,87 @@ def main():
                 if not self.proc.waitForFinished(5000):
                     self.proc.kill()
 
+    # ---------- a folder on this computer: chosen, or made new
+    class FolderRow(QWidget):
+        """The folder's path, Choose… (an existing folder) and New Folder… (made inside the one shown)."""
+        def __init__(self, parent, path, note=""):
+            super().__init__(parent)
+            self.path = path
+            self.note = note
+            h = QHBoxLayout(self)
+            h.setContentsMargins(0, 0, 0, 0)
+            self.edit = QLineEdit()
+            self.edit.setReadOnly(True)
+            h.addWidget(self.edit, 1)
+            ch = QPushButton("Choose…")
+            ch.setToolTip("Choose a folder that's already on this computer")
+            ch.clicked.connect(self.choose)
+            nw = QPushButton("New Folder…")
+            nw.setToolTip("Make a new folder, inside the one shown")
+            nw.clicked.connect(self.new)
+            h.addWidget(ch)
+            h.addWidget(nw)
+            self.show_path()
+
+        def show_path(self):
+            self.edit.setText(tilde(self.path) + (("  " + self.note) if self.note else ""))
+            self.edit.setToolTip(self.path)
+
+        def existing(self):
+            p = self.path
+            while p and not os.path.isdir(p):
+                p = os.path.dirname(p)
+            return p or HOME
+
+        def choose(self):
+            d = QFileDialog.getExistingDirectory(self, "Choose the Folder", self.existing())
+            if d:
+                self.path = d
+                self.note = ""
+                self.show_path()
+
+        def new(self):
+            inside = self.path if os.path.isdir(self.path) else self.existing()
+            name, ok = QInputDialog.getText(self, "New Folder", "Make a new folder in %s, called:" % tilde(inside),
+                                            text="Google Drive" if not os.path.exists(os.path.join(inside, "Google Drive")) else "")
+            name = (name or "").strip().strip("/")
+            if not ok or not name:
+                return
+            if "/" in name or name in (".", ".."):
+                QMessageBox.warning(self, "New Folder", "A folder's name can't have / in it.")
+                return
+            target = os.path.join(inside, name)
+            try:
+                os.makedirs(target, exist_ok=True)
+            except OSError as e:
+                QMessageBox.warning(self, "New Folder", "Couldn't make it: %s" % e.strerror)
+                return
+            self.path = target
+            self.note = ""
+            self.show_path()
+
+    class WhereDialog(QDialog):
+        """Where everything synced is kept (asked the first time something is added)."""
+        def __init__(self, parent, path):
+            super().__init__(parent)
+            self.setWindowTitle("Where to Keep Your Synced Files")
+            self.resize(560, 200)
+            l = QVBoxLayout(self)
+            t = QLabel("Ross Sync keeps everything you sync in one folder on this computer, laid out as on Google "
+                       "Drive. Choose a folder, or make a new one:")
+            t.setWordWrap(True)
+            l.addWidget(t)
+            self.row = FolderRow(self, path)
+            l.addWidget(self.row)
+            n = QLabel("You can change it later in Settings, and keep any single item somewhere else when you add it.")
+            n.setWordWrap(True)
+            n.setStyleSheet("color: %s; font-size: 12px;" % C["dim"])
+            l.addWidget(n)
+            bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            bb.accepted.connect(self.accept)
+            bb.rejected.connect(self.reject)
+            l.addWidget(bb)
+
     # ---------- Add from Google Drive
     class AddDialog(QDialog):
         def __init__(self, parent, cfg):
@@ -567,14 +648,9 @@ def main():
             lay.addWidget(note)
             row = QHBoxLayout()
             row.addWidget(QLabel("Keep on this computer in"))
-            self.where = QLineEdit(tilde(cfg["home"]) + "  (as on Drive)")
-            self.where.setReadOnly(True)
+            self.where = FolderRow(self, cfg["home"], "(as on Drive)")
             row.addWidget(self.where, 1)
-            ch = QPushButton("Change…")
-            ch.clicked.connect(self.change)
-            row.addWidget(ch)
             lay.addLayout(row)
-            self.other = None
             bot = QHBoxLayout()
             self.count = QLabel("Nothing chosen")
             self.count.setStyleSheet("color: %s;" % C["dim"])
@@ -645,11 +721,11 @@ def main():
             walk(self.tree.invisibleRootItem())
             return got
 
-        def change(self):
-            d = QFileDialog.getExistingDirectory(self, "Keep these in…", self.other or HOME)
-            if d:
-                self.other = d
-                self.where.setText(tilde(d))
+        @property
+        def other(self):
+            """A folder chosen for these (not the home folder, as on Drive): None for the home folder."""
+            p = os.path.abspath(self.where.path)
+            return None if p == os.path.abspath(self.cfg["home"]) else p
 
     # ---------- settings
     class SettingsDialog(QDialog):
@@ -659,13 +735,9 @@ def main():
             self.setWindowTitle("Ross Sync Settings")
             lay = QVBoxLayout(self)
             form = QFormLayout()
-            hrow = QHBoxLayout()
-            self.home = QLineEdit(cfg["home"])
-            hrow.addWidget(self.home, 1)
-            b = QPushButton("Change…")
-            b.clicked.connect(self.pick)
-            hrow.addWidget(b)
-            form.addRow("Home folder:", hrow)
+            self.home = FolderRow(self, cfg["home"])
+            self.home.setMinimumWidth(460)
+            form.addRow("Home folder:", self.home)
             self.every = QSpinBox()
             self.every.setRange(1, 120)
             self.every.setValue(int(cfg.get("every", 5)))
@@ -697,10 +769,6 @@ def main():
             lay.addWidget(bb)
             self.signed_out = False
 
-        def pick(self):
-            d = QFileDialog.getExistingDirectory(self, "Home folder", self.home.text())
-            if d:
-                self.home.setText(d)
 
         def sign_out(self):
             if QMessageBox.question(self, "Sign Out", "Sign out of Google Drive? Syncing stops until you sign in "
@@ -1063,6 +1131,13 @@ def main():
             self.sign_in()
 
         def add(self):
+            if not self.cfg.get("home_set"):
+                wd = WhereDialog(self, self.cfg["home"])
+                if wd.exec() != QDialog.DialogCode.Accepted:
+                    return
+                self.cfg["home"] = os.path.abspath(wd.row.path)
+                self.cfg["home_set"] = True
+                save_config(self.cfg)
             dlg = AddDialog(self, self.cfg)
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -1079,6 +1154,13 @@ def main():
             self.syncer.enqueue(added)
 
         def whole(self):
+            if not self.cfg.get("home_set"):
+                wd = WhereDialog(self, self.cfg["home"])
+                if wd.exec() != QDialog.DialogCode.Accepted:
+                    return
+                self.cfg["home"] = os.path.abspath(wd.row.path)
+                self.cfg["home_set"] = True
+                save_config(self.cfg)
             used = drive_used()
             if QMessageBox.question(
                     self, "The Whole of Google Drive",
@@ -1129,7 +1211,8 @@ def main():
                 self.syncer.stop()
                 self.refresh()
                 return
-            self.cfg["home"] = os.path.abspath(os.path.expanduser(d.home.text().strip() or self.cfg["home"]))
+            self.cfg["home"] = os.path.abspath(d.home.path or self.cfg["home"])
+            self.cfg["home_set"] = True
             self.cfg["every"] = d.every.value()
             self.cfg["autostart"] = d.auto.isChecked()
             write_autostart(self.cfg["autostart"])
@@ -1224,7 +1307,13 @@ def main():
                     if c.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                         c.setCheckState(0, Qt.CheckState.Checked)
                         break
-            QTimer.singleShot(500, lambda: (d.grab().save(os.path.join(shots, "add.png")), d.reject(), w.quit()))
+            def where():
+                d.grab().save(os.path.join(shots, "add.png"))
+                d.reject()
+                wd = WhereDialog(w, w.cfg["home"])
+                wd.show()
+                QTimer.singleShot(400, lambda: (wd.grab().save(os.path.join(shots, "where.png")), wd.reject(), w.quit()))
+            QTimer.singleShot(500, where)
         QTimer.singleShot(int(os.environ.get("ROSS_SYNC_TEST_WAIT", "6000")), shoot)
     return app.exec()
 
