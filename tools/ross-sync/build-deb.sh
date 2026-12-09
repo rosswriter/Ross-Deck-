@@ -34,7 +34,7 @@ Version: $VERSION
 Architecture: $ARCH
 Maintainer: Jacob Ross
 Installed-Size: $SIZE
-Depends: python3, python3-pyqt6, xdg-utils
+Depends: python3, python3-pyqt6 | python3-pyqt5, xdg-utils
 Section: net
 Priority: optional
 Description: simple two-way Google Drive sync

@@ -116,7 +116,7 @@ def list_drive(path):
     out = subprocess.run(base_cmd() + ["lsjson", "--drive-skip-gdocs", "--no-mimetype", rpath(path)],
                          capture_output=True, text=True, timeout=120)
     if out.returncode:
-        raise RuntimeError(last_error(out.stderr) or "Couldn't read Google Drive.")
+        raise RuntimeError(last_error(out.stderr) or (out.stderr.strip().splitlines() or ["Couldn't read Google Drive (%d)." % out.returncode])[-1])
     got = []
     for e in json.loads(out.stdout or "[]"):
         got.append({"name": e.get("Name", ""), "dir": bool(e.get("IsDir")), "size": e.get("Size", 0),
@@ -266,13 +266,31 @@ def log_path(item):
 
 # ------------------------------------------------------------------ the window
 def main():
-    from PyQt6.QtCore import (QFileSystemWatcher, QObject, QProcess, QSize, Qt, QTimer, pyqtSignal)
-    from PyQt6.QtGui import (QBrush, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap)
-    from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-    from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
-                                 QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-                                 QScrollArea, QSpinBox, QSystemTrayIcon, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                                 QWidget, QStyle, QFormLayout)
+    import importlib
+    import importlib.util
+    try:
+        Q = "PyQt6" if importlib.util.find_spec("PyQt6.QtWidgets") else "PyQt5"
+    except ImportError:            # Ubuntu 22.04 has only PyQt5: the same, near enough
+        Q = "PyQt5"
+    QtCore = importlib.import_module(Q + ".QtCore")
+    QtGui = importlib.import_module(Q + ".QtGui")
+    QtNetwork = importlib.import_module(Q + ".QtNetwork")
+    QtWidgets = importlib.import_module(Q + ".QtWidgets")
+    QFileSystemWatcher, QObject, QProcess, QSize, Qt, QTimer, pyqtSignal = (
+        QtCore.QFileSystemWatcher, QtCore.QObject, QtCore.QProcess, QtCore.QSize, QtCore.Qt, QtCore.QTimer,
+        QtCore.pyqtSignal)
+    QPointF, QRectF = QtCore.QPointF, QtCore.QRectF
+    QBrush, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap = (
+        QtGui.QBrush, QtGui.QColor, QtGui.QFont, QtGui.QIcon, QtGui.QPainter, QtGui.QPalette, QtGui.QPen, QtGui.QPixmap)
+    QLocalServer, QLocalSocket = QtNetwork.QLocalServer, QtNetwork.QLocalSocket
+    W = QtWidgets
+    (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
+     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSystemTrayIcon, QTreeWidget, QTreeWidgetItem,
+     QVBoxLayout, QWidget, QStyle, QFormLayout, QSizePolicy) = (
+        W.QApplication, W.QCheckBox, W.QDialog, W.QDialogButtonBox, W.QFileDialog, W.QFrame, W.QHBoxLayout, W.QLabel,
+        W.QLineEdit, W.QMenu, W.QMessageBox, W.QPlainTextEdit, W.QPushButton, W.QScrollArea, W.QSpinBox,
+        W.QSystemTrayIcon, W.QTreeWidget, W.QTreeWidgetItem, W.QVBoxLayout, W.QWidget, W.QStyle, W.QFormLayout,
+        W.QSizePolicy)
 
     app = QApplication(sys.argv)
     app.setApplicationName("ross-sync")
@@ -346,7 +364,6 @@ def main():
     def sync_icon(colour, size=64, mark=None):
         """Two arrows chasing each other round a circle (and a dot for the state)."""
         import math
-        from PyQt6.QtCore import QPointF, QRectF
         pm = QPixmap(size, size)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
@@ -863,7 +880,6 @@ def main():
             p.setStyleSheet("color: %s; font-size: 12px;" % C["dim"])
             p.setToolTip(drive + "  ⇄  " + it["local"])
             p.setMinimumWidth(40)
-            from PyQt6.QtWidgets import QSizePolicy
             p.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             n.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             v.addWidget(p)
