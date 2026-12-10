@@ -115,7 +115,7 @@ def first(app):
           and r[3][1] == "notes.txt" and r[4] == ("F", P("Clients/Memoir edit")), "grouped by folder, in the order opened: %s"
           % [x[1] for x in r])
     check(app.count_label.get_text() == "5", "the count")
-    check(app.title_label.get_text() == "style-sheet.md" and "Memoir edit" in app.subtitle_label.get_text(),
+    check(app.title_label.get_text() == "spell out numbers under ten" and "Memoir edit" in app.subtitle_label.get_text(),
           "title and folder in the header: %s / %s" % (app.title_label.get_text(), app.subtitle_label.get_text()))
     # dragging the divider (as the mouse does: the position changes)
     app.paned.set_position(380)
@@ -529,5 +529,122 @@ def second(app):
 run_session(second)
 s = json.load(open(os.path.join(OUT, "cfg", "rpad", "session.json")))
 check(s["documents"] == [], "closed ones aren't reopened next time")
+
+
+# ---- 1.3.0: moving documents, names (first line, Rename), Print Preview
+def labels(app):
+    out = []
+    r = app.listbox.get_first_child()
+    while r is not None:
+        if getattr(r, "kind", "") == "doc":
+            out.append(r.label.get_text())
+        r = r.get_next_sibling()
+    return out
+
+
+def third(app):
+    CUR[0] = app
+    app.window.set_default_size(1100, 760)
+    pump(0.4)
+    for rel, text in (("Book/Chapter 1 - Kanvi.md", "# Chapter 1\n\nThe boats came in at dusk.\n"),
+                      ("Book/Chapter 3 - The Seine.md", "# Chapter 3\n\nMa Lou stood at the jetty.\n"),
+                      ("Book/notes.txt", "St David's, not St George's.\n"),
+                      ("Edits/style-sheet.md", "- spell out numbers under ten\n")):
+        os.makedirs(os.path.dirname(P(rel)), exist_ok=True)
+        with open(P(rel), "w") as f:
+            f.write(text)
+        app.open_path(P(rel))
+        pump(0.1)
+    check(labels(app)[:3] == ["Chapter 1", "Chapter 3", "St David's, not St George's."],
+          "named by their first line, Markdown's # left off: %s" % labels(app))
+    # moving
+    ch3 = next(d for d in app.docs if d.name() == "Chapter 3 - The Seine.md")
+    app.show_doc(ch3)
+    app.move_doc(ch3, -1)
+    pump(0.2)
+    check([x[1] for x in rows(app) if x[0] == "D"][:2] == ["Chapter 3 - The Seine.md", "Chapter 1 - Kanvi.md"],
+          "Move Up (Alt+Shift+Up): Chapter 3 above Chapter 1")
+    app.move_doc(ch3, -1)
+    check("top" in app.status.get_text(), "at the top already: says so (%s)" % app.status.get_text())
+    notes = next(d for d in app.docs if d.name() == "notes.txt")
+    ch1 = next(d for d in app.docs if d.name() == "Chapter 1 - Kanvi.md")
+    row_of = lambda d: app._rows[d]
+    app.dropped("doc:%d" % id(notes), row_of(ch3), 1)                 # dropped on the top half of Chapter 3
+    pump(0.2)
+    check([x[1] for x in rows(app) if x[0] == "D"][:3] == ["notes.txt", "Chapter 3 - The Seine.md", "Chapter 1 - Kanvi.md"],
+          "dragged: notes above Chapter 3: %s" % [x[1] for x in rows(app) if x[0] == "D"][:3])
+    novel_row = next(r for r in [app.listbox.get_row_at_index(i) for i in range(20)] if r is not None and getattr(r, "kind", "") == "folder" and r.folder == P("Book"))
+    memo_row = next(r for r in [app.listbox.get_row_at_index(i) for i in range(20)] if r is not None and getattr(r, "kind", "") == "folder" and r.folder == P("Edits"))
+    app.dropped("folder:" + P("Edits"), novel_row, 1)
+    pump(0.2)
+    check([x for x in rows(app) if x[0] == "F"][0] == ("F", P("Edits")), "a folder dragged above another: %s" % [x[1] for x in rows(app) if x[0] == "F"])
+    # dragged to another folder: the file moves there (asked first)
+    app.dropped("doc:%d" % id(ch1), memo_row, 5)
+    pump(0.3)
+    check(app.last_question[0].startswith("Move “Chapter 1 - Kanvi.md”"), "asks first: %s" % app.last_question[0])
+    moved_to = P("Edits/Chapter 1 - Kanvi.md")
+    orig_ask = app.ask
+    app.ask = lambda t, b, btns, then, **k: then(1)
+    app.move_to_folder(ch1, P("Edits"))
+    app.ask = orig_ask
+    pump(0.3)
+    check(ch1.path == moved_to and os.path.exists(moved_to) and not os.path.exists(P("Book/Chapter 1 - Kanvi.md")),
+          "the file moved to Edits: %s" % ch1.path)
+    check(app.folder_of(ch1) == P("Edits") and ("D", "Chapter 1 - Kanvi.md", True) in rows(app),
+          "and it's listed there")
+    # Rename: the name shown; the file too
+    app.rename_doc(notes, "Places to check", file_too=False)
+    pump(0.3)
+    check(app._rows[notes].label.get_text() == "Places to check" and notes.name() == "notes.txt", "renamed in the list only")
+    app.rename_doc(ch3, "The Seine", file_too=True)
+    pump(0.3)
+    check(ch3.path == P("Book/The Seine.md") and os.path.exists(ch3.path) and app._rows[ch3].label.get_text() == "The Seine",
+          "renamed, the file too: %s" % ch3.path)
+    app.rename_doc(notes, "", file_too=False)
+    pump(0.3)
+    check(app._rows[notes].label.get_text() == "St David's, not St George's.", "an empty name: back to its first line")
+    w = app.rename_dialog(notes)
+    pump(0.3)
+    check(w is not None and w.get_visible(), "F2 opens Rename")
+    w.destroy()
+    # the first line followed as you type
+    d = app.new_tab()
+    d.buffer.set_text("# The Harbour at Night\n\nBoats.")
+    pump(0.6)
+    check(app._rows[d].label.get_text() == "The Harbour at Night" and app.title_label.get_text().endswith("The Harbour at Night"),
+          "a new document named by its first line as you type: %s" % app._rows[d].label.get_text())
+    check(app.suggested_name(d, "md") == "The Harbour at Night.md", "and saved under it")
+    app.set_first_line_names(False)
+    pump(0.2)
+    check(app._rows[notes].label.get_text() == "notes.txt", "naming by first line off: the file's name")
+    app.set_first_line_names(True)
+    # Print Preview
+    app.show_doc(next(x for x in app.docs if x.name() == "style-sheet.md"))
+    pw = app.print_preview()
+    pump(1.0)
+    n = 0
+    if pw is not None:
+        c = pw.get_child().get_child()
+        c = c.get_child() if hasattr(c, "get_child") and not isinstance(c, Gtk.Box) else c
+        k = c.get_first_child()
+        while k is not None:
+            n += 1
+            k = k.get_next_sibling()
+    check(pw is not None and n >= 1, "Print Preview shows the pages (%d)" % n)
+    if pw is not None:
+        snap = Gtk.Snapshot()
+        Gtk.WidgetPaintable.new(pw).snapshot(snap, pw.get_width(), pw.get_height())
+        tex = pw.get_native().get_renderer().render_texture(snap.to_node(), None)
+        tex.save_to_png(os.path.join(OUT, "print-preview.png"))
+        pw.close()
+    app.close_doc(d, 1)
+    shot("names-and-moving.png")
+    for doc in list(app.docs):
+        app.close_doc(doc, 1)
+
+
+run_session(third)
+s = json.load(open(os.path.join(OUT, "cfg", "rpad", "session.json")))
+check(s.get("first_line_names") is True, "naming by first line kept")
 print("failures:", len(fails))
 sys.exit(1 if fails else 0)

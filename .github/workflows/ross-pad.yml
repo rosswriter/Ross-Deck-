@@ -1,0 +1,67 @@
+# Ross Pad (tools/ross-pad): the package, installed and tested on clean Debian 13 and Ubuntu 24.04 systems (AMD64 and
+# ARM64), then published as the release "ross-pad" of this repository.
+
+name: Ross Pad package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ross-pad.yml
+      - tools/ross-pad/**
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tools/ross-pad/build-deb.sh built && dpkg-deb --info built/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ross-pad-deb
+          path: built/*.deb
+          if-no-files-found: error
+
+  test:
+    needs: deb
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ['debian:13', 'ubuntu:24.04']
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ross-pad-deb
+          path: built
+      - name: Install on a clean system
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./built/rpad_*_all.deb \
+            xvfb xauth hunspell-en-gb fonts-dejavu-core
+      - name: Ross Pad's tests
+        run: GSK_RENDERER=cairo xvfb-run -a python3 tools/ross-pad/tests/test_rpad.py /usr/bin/rpad /tmp/rpad-test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ross-pad-deb
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum *.deb > SHA256SUMS
+          gh release delete ross-pad --yes --cleanup-tag 2>/dev/null || true
+          gh release create ross-pad *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
+            --title "Ross Pad" --notes "Ross Pad (rpad): the .deb for Debian 13 and Ubuntu, any computer. Built from $GITHUB_SHA."

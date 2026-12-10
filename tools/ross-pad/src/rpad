@@ -1,11 +1,12 @@
 #!/usr/bin/python3
 """Ross Pad (run as rpad): a lightweight Markdown and text editor. 1.1.0: the open documents as a tree down the left (grouped by folder),
 beside the text, with a divider to drag (or Ctrl+[ and Ctrl+]) to resize the list, and a session that reopens
-your documents until you close them."""
+your documents until you close them. 1.3.0: documents dragged into another order (or folder: the file moves),
+Move Up / Move Down, Rename (F2) or each named by its first line, and Print Preview (Ctrl+Shift+O)."""
 import gi, json, os, sys
 gi.require_version("Gtk", "4.0")
 gi.require_version("GtkSource", "5")
-from gi.repository import Gtk, Gio, Gdk, GtkSource, GLib, Pango
+from gi.repository import Gtk, Gio, Gdk, GtkSource, GLib, Pango, GObject
 try:                                    # 1.1.5: spelling, through libspelling (Enchant and Hunspell, as Ross Writer)
     gi.require_version("Spelling", "1")
     from gi.repository import Spelling
@@ -14,10 +15,16 @@ except (ValueError, ImportError):
 import glob
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import PangoCairo
+try:                                    # 1.3.0: Print Preview shows the pages as they print (Poppler draws them)
+    gi.require_version("Poppler", "0.18")
+    from gi.repository import Poppler
+except (ValueError, ImportError):
+    Poppler = None
+import shutil, tempfile
 from xml.sax.saxutils import escape as _esc
 
 APP_ID = "io.github.rpad.Editor"
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 APP_NAME = "Ross Pad"          # 1.2.0: renamed; the command is still rpad, settings still in ~/.config/rpad
 SIDE_MIN, SIDE_DEFAULT, SIDE_STEP = 60, 260, 30      # 1.1.1: the list narrows to 60
 
@@ -64,12 +71,24 @@ class Document:
         self.dirty = False
         self.window = None
         self._loading = False
+        self.custom = None                  # 1.3.0: a name you gave it (Rename); None: its first line, or the file's
         if path:
             self.load(path)
         self.buffer.connect("changed", self.changed)
 
     def name(self):
         return os.path.basename(self.path) if self.path else ("Untitled" if self.serial == 1 else "Untitled %d" % self.serial)
+
+    def first_line(self):
+        """1.3.0: its first line with words, without Markdown's marks ("# The Harbour" gives "The Harbour")."""
+        it = self.buffer.get_start_iter()
+        end = it.copy()
+        end.forward_lines(12)
+        for line in self.buffer.get_text(it, end, False).splitlines():
+            t = line.strip().lstrip("#>*-+ \t").strip().strip("*_`").strip()
+            if t:
+                return t if len(t) <= 80 else t[:80].rsplit(" ", 1)[0] + "…"
+        return ""
 
     def changed(self, *_):
         if self._loading:
@@ -486,6 +505,11 @@ paned.rpad-split > separator, paned.rpad-split > separator.wide {
 paned.rpad-split > separator:hover, paned.rpad-split > separator.wide:hover {
   background-color: alpha(#3584e4, 0.55); }
 .rpad-side row:selected { background-color: #3584e4; color: #ffffff; }
+.rpad-side row.rpad-drop-above { box-shadow: inset 0 3px 0 0 #3584e4; }
+.rpad-side row.rpad-drop-below { box-shadow: inset 0 -3px 0 0 #3584e4; }
+.rpad-side row.rpad-drop-into { background-color: alpha(#3584e4, 0.25); }
+.rpad-preview-bg { background-color: #8a8a8a; }
+.rpad-sheet { box-shadow: 0 2px 8px rgba(0,0,0,0.45); }
 .rpad-side row:selected .rpad-close { color: #ffffff; opacity: 0.85; }
 """
 
@@ -513,6 +537,8 @@ class RPad(Gtk.Application):
         self.side_shown = True
         self._rows = {}                 # doc -> its row in the list
         self._save_pending = False
+        self.first_line_names = True    # 1.3.0: a document is named by its first line (unless you rename it)
+        self._label_pending = set()
 
     # ---------------------------------------------------------------- start
     def do_activate(self):
@@ -668,10 +694,17 @@ class RPad(Gtk.Application):
         replace_btn.connect("clicked", self.replace_dialog)
         bar.append(replace_btn)
         bar.append(self.make_spell_button())
-        print_btn = Gtk.Button()
+        # 1.3.0: Print… and Print Preview… (a menu here: a button more in the top bar held the window wide)
+        print_btn = Gtk.MenuButton()
         print_btn.set_icon_name("document-print-symbolic")
-        print_btn.set_tooltip_text("Print (Ctrl+P); Print to File in the dialog makes a PDF")
-        print_btn.connect("clicked", lambda *_: self.print_doc())
+        print_btn.set_tooltip_text("Print (Ctrl+P) or Print Preview (Ctrl+Shift+O)")
+        pop = Gtk.Popover()
+        pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        for label, keys, fn in (("Print Preview…", "Ctrl+Shift+O", lambda: self.print_preview()),
+                                ("Print…", "Ctrl+P", lambda: self.print_doc())):
+            pbox.append(self.menu_item(label, keys, fn, pop))
+        pop.set_child(pbox)
+        print_btn.set_popover(pop)
         bar.append(print_btn)
         self.wrap_btn = Gtk.ToggleButton(label="Wrap")
         self.wrap_btn.set_tooltip_text("Wrap long lines at the window's edge (Alt+Z)")
@@ -700,6 +733,10 @@ class RPad(Gtk.Application):
         self.add_shortcut(controller, "<Control><Shift>p", lambda: self.preview_btn.set_active(not self.preview_shown))
         self.add_shortcut(controller, "F7", lambda: self.set_spell(not self.spell_on))
         self.add_shortcut(controller, "<Control>p", lambda: self.print_doc())
+        self.add_shortcut(controller, "<Control><Shift>o", lambda: self.print_preview())
+        self.add_shortcut(controller, "F2", lambda: self.rename_dialog())
+        self.add_shortcut(controller, "<Alt><Shift>Up", lambda: self.move_doc(self.current, -1))
+        self.add_shortcut(controller, "<Alt><Shift>Down", lambda: self.move_doc(self.current, 1))
         self.add_shortcut(controller, "<Control>b", lambda: self.wrap_marks("**", "**"))
         self.add_shortcut(controller, "<Control>i", lambda: self.wrap_marks("*", "*"))
         self.add_shortcut(controller, "<Control>u", lambda: self.wrap_marks("<u>", "</u>"))
@@ -773,6 +810,7 @@ class RPad(Gtk.Application):
         self.stack.add_child(doc.scroller)
         doc.buffer.connect("notify::cursor-position", lambda *_: self.update_status() if doc is self.current else None)
         doc.buffer.connect("changed", lambda *_: self.refresh_preview_soon() if doc is self.current else None)
+        doc.buffer.connect("changed", lambda *_: self.label_soon(doc))
         doc.view.get_vadjustment().connect("value-changed", lambda *_: self.follow_scroll() if doc is self.current else None)
         self.rebuild_list()
         self.show_doc(doc)
@@ -813,9 +851,12 @@ class RPad(Gtk.Application):
             self.title_label.set_text(APP_NAME)
             self.subtitle_label.set_text("")
             return
-        self.title_label.set_text(("• " if doc.dirty else "") + doc.name())
-        self.subtitle_label.set_text(tilde(os.path.dirname(doc.path)) if doc.path else "not saved yet")
-        self.window.set_title("%s — %s" % (doc.name(), APP_NAME))
+        self.title_label.set_text(("• " if doc.dirty else "") + self.label(doc))
+        where = tilde(os.path.dirname(doc.path)) if doc.path else "not saved yet"
+        if doc.path and self.label(doc) != doc.name():
+            where = tilde(doc.path)                     # the file's own name, under the one shown
+        self.subtitle_label.set_text(where)
+        self.window.set_title("%s — %s" % (self.label(doc), APP_NAME))
 
     def update_tab_title(self, doc):        # (1.0.1's name, kept for anything that calls it)
         self.doc_changed(doc)
@@ -871,6 +912,7 @@ class RPad(Gtk.Application):
             frow.set_child(box)
             frow.set_tooltip_text(folder or "New documents not saved yet")
             frow.set_selectable(False)
+            self.rig_row(frow)
             lb.append(frow)
             for doc in docs:
                 row = Gtk.ListBoxRow()
@@ -897,6 +939,7 @@ class RPad(Gtk.Application):
                 row.label, row.dot = lab, dot
                 row.set_tooltip_text(doc.path or "Not saved yet")
                 row.set_visible(not folded)
+                self.rig_row(row)
                 lb.append(row)
                 self._rows[doc] = row
                 self.update_row(doc)
@@ -906,17 +949,437 @@ class RPad(Gtk.Application):
         foot = []
         if self.reopened:
             foot.append("Reopened from last time: %d" % self.reopened)
-        foot.append("Ctrl+W closes one · Ctrl+[ ] resize · F9 hide")
+        foot.append("Drag to move · F2 rename · Ctrl+W closes one · Ctrl+[ ] resize · F9 hide")
         self.foot_label.set_text("\n".join(foot))
         if self.current in self._rows:
             lb.select_row(self._rows[self.current])
+
+    def label(self, doc):
+        """1.3.0: the name shown for a document: the one you gave it (Rename), else its first line (View: Name by
+        First Line), else the file's name."""
+        if doc.custom:
+            return doc.custom
+        if self.first_line_names:
+            t = doc.first_line()
+            if t:
+                return t
+        return doc.name()
+
+    def label_soon(self, doc):
+        """The first line may have changed: the list and the title follow, a moment after typing."""
+        if not self.first_line_names or doc.custom:
+            return
+        if not self._label_pending:
+            GLib.timeout_add(250, self._labels_now)
+        self._label_pending.add(doc)
+
+    def _labels_now(self):
+        docs, self._label_pending = self._label_pending, set()
+        for doc in docs:
+            if doc.window is self:
+                self.update_row(doc)
+        if self.current in docs:
+            self.update_title()
+        return False
 
     def update_row(self, doc):
         row = self._rows.get(doc)
         if row is None:
             return
-        row.label.set_text(doc.name())
+        row.label.set_text(self.label(doc))
+        row.set_tooltip_text((doc.path or "Not saved yet") + ("" if self.label(doc) == doc.name() else "\n" + doc.name()))
         row.dot.set_visible(doc.dirty)
+
+    # ---------------------------------------------------------------- 1.3.0: moving documents in the list
+    def folder_of(self, doc):
+        return os.path.dirname(doc.path) if doc.path else ""
+
+    def rig_row(self, row):
+        """A row can be dragged (a document, or a folder with its documents), dropped on, and right-clicked."""
+        src = Gtk.DragSource()
+        src.set_actions(Gdk.DragAction.MOVE)
+        src.connect("prepare", lambda _s, _x, _y, r=row: Gdk.ContentProvider.new_for_value(self.row_key(r)))
+        row.add_controller(src)
+        tgt = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+        tgt.connect("motion", lambda _t, _x, y, r=row: self.drop_hint(r, y))
+        tgt.connect("leave", lambda _t, r=row: self.drop_hint(r, None))
+        tgt.connect("drop", lambda _t, value, _x, y, r=row: self.dropped(value, r, y))
+        row.add_controller(tgt)
+        click = Gtk.GestureClick()
+        click.set_button(3)
+        click.connect("pressed", lambda _g, _n, x, y, r=row: self.row_menu(r, x, y))
+        row.add_controller(click)
+
+    def row_key(self, row):
+        if getattr(row, "kind", "") == "doc":
+            return "doc:%d" % id(row.doc)
+        return "folder:" + getattr(row, "folder", "")
+
+    def doc_by_key(self, key):
+        return next((d for d in self.docs if "doc:%d" % id(d) == key), None)
+
+    def drop_hint(self, row, y):
+        for c in ("rpad-drop-above", "rpad-drop-below", "rpad-drop-into"):
+            row.remove_css_class(c)
+        if y is None:
+            return 0
+        if getattr(row, "kind", "") == "folder":
+            row.add_css_class("rpad-drop-into")
+        else:
+            row.add_css_class("rpad-drop-above" if y < row.get_height() / 2 else "rpad-drop-below")
+        return Gdk.DragAction.MOVE
+
+    def dropped(self, value, row, y):
+        self.drop_hint(row, None)
+        after = y >= row.get_height() / 2
+        if value.startswith("folder:"):
+            key = value[7:]
+            dest = row.folder if row.kind == "folder" else self.folder_of(row.doc)
+            if dest != key:
+                self.move_group(key, dest, after if row.kind == "doc" else False)
+            return True
+        doc = self.doc_by_key(value)
+        if doc is None:
+            return False
+        if row.kind == "folder":
+            if row.folder == self.folder_of(doc):
+                first = next(d for d in self.list_order() if self.folder_of(d) == row.folder)
+                if first is not doc:
+                    self.place_doc(doc, first, False)
+            else:
+                self.move_to_folder(doc, row.folder)
+            return True
+        if row.doc is doc:
+            return True
+        if self.folder_of(row.doc) == self.folder_of(doc):
+            self.place_doc(doc, row.doc, after)
+        else:
+            self.move_to_folder(doc, self.folder_of(row.doc), beside=(row.doc, after))
+        return True
+
+    def place_doc(self, doc, target, after):
+        """doc to just before (or after) target in the list (the same folder)."""
+        self.docs.remove(doc)
+        i = self.docs.index(target) + (1 if after else 0)
+        self.docs.insert(i, doc)
+        self.rebuild_list()
+        self.save_session_soon()
+
+    def move_doc(self, doc, step):
+        """Move Up / Move Down (Alt+Shift+Up, Alt+Shift+Down): a place up or down in its folder."""
+        if doc is None:
+            return
+        group = [d for d in self.list_order() if self.folder_of(d) == self.folder_of(doc)]
+        i = group.index(doc) + step
+        if 0 <= i < len(group):
+            self.place_doc(doc, group[i], step > 0)
+            self.status.set_text("Moved %s" % ("up" if step < 0 else "down"))
+        else:
+            self.status.set_text("Already at the %s of its folder" % ("top" if step < 0 else "bottom"))
+
+    def move_group(self, key, dest, after):
+        """A folder, with its documents, to just before (or after) another folder in the list."""
+        mine = [d for d in self.docs if self.folder_of(d) == key]
+        rest = [d for d in self.docs if self.folder_of(d) != key]
+        theirs = [i for i, d in enumerate(rest) if self.folder_of(d) == dest]
+        if not mine or not theirs:
+            return
+        at = (theirs[-1] + 1) if after else theirs[0]
+        self.docs = rest[:at] + mine + rest[at:]
+        self.rebuild_list()
+        self.save_session_soon()
+
+    def move_to_folder(self, doc, folder, beside=None):
+        """A document dragged to another folder: its file moves there (asked first); an unsaved one is saved there."""
+        if not folder:
+            self.message("Not moved", "A saved document stays saved: it can be moved to another folder, not back "
+                         "to the unsaved ones.")
+            return
+        name = os.path.basename(doc.path) if doc.path else self.suggested_name(doc, self.save_type)
+        target = os.path.join(folder, name)
+        if os.path.exists(target):
+            self.message("Not moved", "%s already has a file called %s." % (tilde(folder), name))
+            return
+
+        def go(i):
+            if i != 1:
+                return
+            try:
+                if doc.path:
+                    shutil.move(doc.path, target)
+                    doc.path = target
+                    if doc.dirty:
+                        doc.save()
+                else:
+                    doc.save(target)
+            except Exception as e:
+                self.message("Not moved", str(e))
+                return
+            if beside:
+                self.docs.remove(doc)
+                self.docs.insert(self.docs.index(beside[0]) + (1 if beside[1] else 0), doc)
+            self.doc_saved(doc)
+            self.status.set_text("Moved to %s" % tilde(folder))
+        what = ("Move “%s” from %s to %s?" % (name, tilde(os.path.dirname(doc.path)), tilde(folder)) if doc.path
+                else "Save “%s” in %s?" % (name, tilde(folder)))
+        self.ask(what, "The file itself moves to that folder." if doc.path else "It's saved there as %s." % name,
+                 ["Cancel", "Move" if doc.path else "Save"], go, cancel=0, default=1)
+
+    def move_dialog(self, doc):
+        """Move to Folder…: choose the folder."""
+        if doc is None:
+            return
+        d = Gtk.FileDialog()
+        d.set_title("Move “%s” to…" % self.label(doc))
+        if doc.path:
+            d.set_initial_folder(Gio.File.new_for_path(os.path.dirname(doc.path)))
+
+        def done(dlg, res):
+            try:
+                f = dlg.select_folder_finish(res)
+            except GLib.Error:
+                return
+            if f and f.get_path() and f.get_path() != self.folder_of(doc):
+                self.move_to_folder(doc, f.get_path())
+        d.select_folder(self.window, None, done)
+
+    def menu_item(self, label, keys, fn, pop):
+        b = Gtk.Button()
+        b.add_css_class("flat")
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+        a = Gtk.Label(label=label, xalign=0)
+        a.set_hexpand(True)
+        inner.append(a)
+        if keys:
+            k = Gtk.Label(label=keys)
+            k.add_css_class("dim-label")
+            inner.append(k)
+        b.set_child(inner)
+        b.connect("clicked", lambda _b: (pop.popdown(), fn()))
+        return b
+
+    def row_menu(self, row, x, y):
+        """Right-click on a document: Rename, Move Up, Move Down, Move to Folder, Close."""
+        if getattr(row, "kind", "") != "doc":
+            return
+        doc = row.doc
+        pop = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        for label, keys, fn in (("Rename…", "F2", lambda: self.rename_dialog(doc)),
+                                ("Move Up", "Alt+Shift+Up", lambda: self.move_doc(doc, -1)),
+                                ("Move Down", "Alt+Shift+Down", lambda: self.move_doc(doc, 1)),
+                                ("Move to Folder…", "", lambda: self.move_dialog(doc)),
+                                ("Close", "Ctrl+W", lambda: self.close_doc(doc))):
+            box.append(self.menu_item(label, keys, fn, pop))
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        chk = Gtk.CheckButton(label="Name Documents by Their First Line")
+        chk.set_active(self.first_line_names)
+        chk.set_tooltip_text("Each document is named by its first line, unless you rename it; off: the file's name")
+        chk.set_margin_start(6); chk.set_margin_top(4); chk.set_margin_bottom(4)
+        chk.connect("toggled", lambda b: (pop.popdown(), self.set_first_line_names(b.get_active())))
+        box.append(chk)
+        pop.set_child(box)
+        pop.set_parent(row)
+        r = Gdk.Rectangle()
+        r.x, r.y, r.width, r.height = int(x), int(y), 1, 1
+        pop.set_pointing_to(r)
+        pop.set_has_arrow(False)
+        pop.connect("closed", lambda p: GLib.idle_add(lambda: (p.unparent(), False)[1]))
+        pop.popup()
+
+    # ---------------------------------------------------------------- 1.3.0: Rename
+    def rename_dialog(self, doc=None):
+        doc = doc or self.current
+        if doc is None:
+            return
+        win = Gtk.Window(title="Rename", transient_for=self.window, modal=True)
+        win.set_default_size(440, -1)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for side in ("start", "end", "top", "bottom"):
+            getattr(box, "set_margin_" + side)(16)
+        box.append(Gtk.Label(label="The name shown for this document:", xalign=0))
+        entry = Gtk.Entry()
+        entry.set_text(self.label(doc))
+        box.append(entry)
+        hint = Gtk.Label(xalign=0, wrap=True)
+        hint.add_css_class("dim-label")
+        hint.set_text("Leave it empty to go back to its first line as its name." if self.first_line_names else
+                      "Leave it empty to go back to the file's name.")
+        box.append(hint)
+        too = Gtk.CheckButton()
+        if doc.path:
+            too.set_label("Rename the file too (%s)" % doc.name())
+            too.set_active(True)
+            box.append(too)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.set_halign(Gtk.Align.END)
+        cancel = Gtk.Button(label="Cancel")
+        ok = Gtk.Button(label="Rename")
+        ok.add_css_class("suggested-action")
+        row.append(cancel)
+        row.append(ok)
+        box.append(row)
+        win.set_child(box)
+        cancel.connect("clicked", lambda *_: win.destroy())
+
+        def go(*_):
+            name = entry.get_text().strip()
+            file_too = bool(doc.path) and too.get_active()
+            win.destroy()
+            self.rename_doc(doc, name, file_too)
+        ok.connect("clicked", go)
+        entry.connect("activate", go)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", lambda _c, kv, _k, _m: (win.destroy(), True)[1] if kv == Gdk.KEY_Escape else False)
+        win.add_controller(keys)
+        win.present()
+        entry.grab_focus()
+        self._rename_win = win
+        return win
+
+    def rename_doc(self, doc, name, file_too=False):
+        """The name shown (empty: the first line again); with file_too, the file on disk is renamed to match."""
+        if file_too and doc.path and name:
+            stem = "".join(c for c in name if c not in '/\\:*?"<>|\x00').strip(" .")
+            ext = os.path.splitext(doc.path)[1]
+            new = os.path.join(os.path.dirname(doc.path), stem + ext) if stem else doc.path
+            if new != doc.path:
+                if os.path.exists(new):
+                    self.message("Not renamed", "This folder already has a file called %s." % os.path.basename(new))
+                    return
+                try:
+                    os.rename(doc.path, new)
+                except OSError as e:
+                    self.message("Not renamed", str(e))
+                    return
+                doc.path = new
+                doc.set_language()
+        auto = self.first_line_names and name == doc.first_line()
+        doc.custom = None if (not name or auto or (not self.first_line_names and doc.path and name == doc.name())) else name
+        if file_too:
+            self.rebuild_list()
+        else:
+            self.update_row(doc)
+        if doc is self.current:
+            self.update_title()
+        self.save_session_soon()
+
+    def set_first_line_names(self, on):
+        self.first_line_names = bool(on)
+        for d in self.docs:
+            self.update_row(d)
+        self.update_title()
+        self.save_session_soon()
+
+    # ---------------------------------------------------------------- 1.3.0: Print Preview
+    def print_preview(self):
+        """The pages as they'll print (Markdown formatted, or as typed), to look through before printing."""
+        doc = self.current
+        if doc is None:
+            return
+        md = self.is_markdown(doc)
+        tmp = tempfile.mkdtemp(prefix="rosspad-preview-")
+        pdf = os.path.join(tmp, "preview.pdf")
+        state = {"formatted": self.print_formatted, "zoom": None, "doc": None}
+
+        def make():
+            if os.path.exists(pdf):
+                os.remove(pdf)
+            self.print_doc(export_to=pdf, formatted=state["formatted"])
+            return os.path.exists(pdf)
+        if not make():
+            self.message("Print Preview", "The pages couldn't be made.")
+            return
+        if Poppler is None:                    # no Poppler: the system's PDF viewer shows them
+            Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(pdf).get_uri(), None)
+            return
+        win = Gtk.Window(title="Print Preview — %s" % self.label(doc), transient_for=self.window)
+        win.set_default_size(min(900, max(500, self.window.get_width())), max(500, self.window.get_height()))
+        head = Gtk.HeaderBar()
+        win.set_titlebar(head)
+        pr = Gtk.Button(label="Print…")
+        pr.add_css_class("suggested-action")
+        head.pack_end(pr)
+        zin = Gtk.Button.new_from_icon_name("zoom-in-symbolic")
+        zin.set_tooltip_text("Larger (Ctrl++)")
+        zout = Gtk.Button.new_from_icon_name("zoom-out-symbolic")
+        zout.set_tooltip_text("Smaller (Ctrl+-)")
+        head.pack_start(zout)
+        head.pack_start(zin)
+        count = Gtk.Label()
+        head.pack_start(count)
+        if md:
+            fmt = Gtk.CheckButton(label="Formatted")
+            fmt.set_tooltip_text("Markdown printed as the preview shows it (headings, bold, bullets), or as typed")
+            fmt.set_active(state["formatted"])
+            head.pack_end(fmt)
+        pages = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        pages.set_margin_top(18); pages.set_margin_bottom(18)
+        pages.set_halign(Gtk.Align.CENTER)
+        sc = Gtk.ScrolledWindow()
+        sc.set_child(pages)
+        sc.add_css_class("rpad-preview-bg")
+        win.set_child(sc)
+
+        def show():
+            child = pages.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                pages.remove(child)
+                child = nxt
+            state["doc"] = Poppler.Document.new_from_file(Gio.File.new_for_path(pdf).get_uri(), None)
+            n = state["doc"].get_n_pages()
+            count.set_text("%d page%s" % (n, "" if n == 1 else "s"))
+            if state["zoom"] is None:
+                pw, _ph = state["doc"].get_page(0).get_size()
+                state["zoom"] = max(0.4, min(2.0, (win.get_default_size()[0] - 80) / pw))
+            for i in range(n):
+                pg = state["doc"].get_page(i)
+                w, h = pg.get_size()
+                area = Gtk.DrawingArea()
+                area.set_content_width(int(w * state["zoom"]))
+                area.set_content_height(int(h * state["zoom"]))
+                area.add_css_class("rpad-sheet")
+
+                def draw(_a, cr, _w, _h, pg=pg):
+                    cr.set_source_rgb(1, 1, 1)
+                    cr.paint()
+                    cr.scale(state["zoom"], state["zoom"])
+                    pg.render(cr)
+                area.set_draw_func(draw)
+                pages.append(area)
+
+        def zoom(f):
+            state["zoom"] = max(0.3, min(3.0, state["zoom"] * f))
+            show()
+        zin.connect("clicked", lambda *_: zoom(1.2))
+        zout.connect("clicked", lambda *_: zoom(1 / 1.2))
+        if md:
+            def refmt(b):
+                state["formatted"] = b.get_active()
+                if make():
+                    show()
+            fmt.connect("toggled", refmt)
+
+        def do_print(*_):
+            if md:
+                self.print_formatted = state["formatted"]
+            win.close()
+            self.print_doc(formatted=state["formatted"] if md else None)
+        pr.connect("clicked", do_print)
+        keys = Gtk.ShortcutController()
+        keys.set_scope(Gtk.ShortcutScope.LOCAL)
+        for trig, fn in (("Escape", lambda: win.close()), ("<Control>p", do_print),
+                         ("<Control>plus", lambda: zoom(1.2)), ("<Control>equal", lambda: zoom(1.2)),
+                         ("<Control>minus", lambda: zoom(1 / 1.2))):
+            keys.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string(trig),
+                                               Gtk.CallbackAction.new(lambda *_a, f=fn: (f(), True)[1])))
+        win.add_controller(keys)
+        win.connect("close-request", lambda *_: (shutil.rmtree(tmp, ignore_errors=True), False)[1])
+        show()
+        win.present()
+        self._preview_win = win
+        return win
 
     def on_row_activated(self, _lb, row):
         if getattr(row, "kind", "") == "folder":
@@ -1006,8 +1469,8 @@ class RPad(Gtk.Application):
         if doc is not None and doc.path:
             stem = os.path.splitext(os.path.basename(doc.path))[0]
         else:
-            stem = ""
-            if doc is not None:
+            stem = doc.custom if doc is not None and doc.custom else ""
+            if doc is not None and not stem:
                 start, end = doc.buffer.get_bounds()
                 for line in doc.buffer.get_text(start, end, False).splitlines():
                     t = line.strip().lstrip("#>*-+ \t").strip().strip("*_`").strip()
@@ -1164,6 +1627,8 @@ class RPad(Gtk.Application):
         self.spell_on = bool(s.get("spell", True))
         self.spell_lang = s.get("spell_lang") or None
         self.print_formatted = bool(s.get("print_formatted", True))
+        self.first_line_names = bool(s.get("first_line_names", True))
+        self.saved_names = s.get("names") if isinstance(s.get("names"), dict) else {}
         try:
             self.preview_frac = min(0.85, max(0.15, float(s.get("preview_frac", 0.5))))
         except (TypeError, ValueError):
@@ -1184,7 +1649,10 @@ class RPad(Gtk.Application):
         cur = self.session.get("current")
         for p in want:
             try:
-                self.new_tab(p)
+                d = self.new_tab(p)
+                if isinstance(self.saved_names.get(p), str) and self.saved_names[p].strip():
+                    d.custom = self.saved_names[p].strip()
+                    self.update_row(d)
                 self.reopened += 1
             except Exception:
                 pass
@@ -1219,6 +1687,8 @@ class RPad(Gtk.Application):
              "wrap": self.wrap, "save_type": self.save_type,
              "preview_shown": self.preview_shown, "preview_frac": round(self.preview_frac, 3),
              "spell": self.spell_on, "spell_lang": self.spell_lang, "print_formatted": self.print_formatted,
+             "first_line_names": self.first_line_names,
+             "names": {d.path: d.custom for d in self.docs if d.path and d.custom},
              "maximized": self.window.is_maximized()}
         if not self.window.is_maximized():
             w, h = self.window.get_default_size()
