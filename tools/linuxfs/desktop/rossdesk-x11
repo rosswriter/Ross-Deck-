@@ -283,8 +283,11 @@ mark=$HOME/.local/share/rossdesk/$kind-set
 icewm_setup() {
   local d=$HOME/.icewm
   mkdir -p "$d" "$HOME/.config/nitrogen" "$HOME/.local/share/applications" "$HOME/Pictures"
+  if [ -e "$d/startup" ] && [ "$(sed -n 3p "$d/startup")" = "nitrogen --restore &" ] && [ "$(wc -l < "$d/startup")" = 3 ]; then
+    rm -f "$d/startup"
+  fi
   if [ ! -e "$d/startup" ]; then
-    printf '#!/bin/sh\n# Run by IceWM at every start. The wallpaper chosen in Nitrogen (menu: Wallpaper):\nnitrogen --restore &\n' > "$d/startup"
+    printf '#!/bin/sh\n# Run by IceWM at every start. The wallpaper chosen in the menu (Wallpaper): Nitrogen, or Azote with feh\nif command -v nitrogen >/dev/null 2>&1; then nitrogen --restore &\nelif [ -x "$HOME/.fehbg" ]; then "$HOME/.fehbg" &\nfi\n' > "$d/startup"
     chmod +x "$d/startup"
   fi
   if [ ! -e "$d/preferences" ]; then
@@ -299,7 +302,12 @@ icewm_setup() {
     printf '[nitrogen]\nview=icon\nrecurse=true\nsort=alpha\nicon_caps=false\ndirs=%s\n' "$dirs" > "$HOME/.config/nitrogen/nitrogen.cfg"
   fi
   local entry=$HOME/.local/share/applications/rossdesk-wallpaper.desktop
-  [ -e "$entry" ] || printf '[Desktop Entry]\nType=Application\nName=Wallpaper\nComment=Choose the desktop picture\nExec=nitrogen\nIcon=preferences-desktop-wallpaper\nCategories=Settings;DesktopSettings;\nOnlyShowIn=IceWM;\n' > "$entry"
+  local chooser=nitrogen
+  command -v nitrogen >/dev/null 2>&1 || ! command -v azote >/dev/null 2>&1 || chooser=azote
+  # written again if the chooser it names has gone (Nitrogen missing, Azote there)
+  if [ ! -e "$entry" ] || ! grep -q "^Exec=$chooser\$" "$entry"; then
+    printf '[Desktop Entry]\nType=Application\nName=Wallpaper\nComment=Choose the desktop picture\nExec=%s\nIcon=preferences-desktop-wallpaper\nCategories=Settings;DesktopSettings;\nOnlyShowIn=IceWM;\n' "$chooser" > "$entry"
+  fi
 }
 
 # The keyboard layout, the first time each desktop starts: from Android's language and region (en_GB: the UK

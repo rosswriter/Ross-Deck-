@@ -13,10 +13,13 @@ case $kind in
             yaru-theme-gtk yaru-theme-icon adwaita-icon-theme) ;;
   icewm)
     title="IceWM"
-    # IceWM itself (window manager, taskbar, menu of the installed programs), xrdb for the text size, Nitrogen to
-    # choose the wallpaper; then a light file manager, terminal, editor and picture viewer
-    packages=(icewm x11-xkb-utils x11-xserver-utils nitrogen)
-    extras=(icewm-themes pcmanfm lxterminal mousepad gpicview yaru-theme-icon yaru-theme-gtk adwaita-icon-theme) ;;
+    # IceWM alone first: apt refuses a whole list when one name is missing from a release, and Ubuntu 26.04 lacked one
+    # of the first build's (the IceWM install then did nothing, and was offered again). Everything else is an extra,
+    # tried one by one: xrdb for the text size (its own package now, x11-xserver-utils before), Nitrogen to choose the
+    # wallpaper, then a light file manager, terminal, editor and picture viewer
+    packages=(icewm)
+    extras=(x11-xkb-utils xrdb x11-xserver-utils nitrogen icewm-themes pcmanfm lxterminal mousepad gpicview
+            yaru-theme-icon yaru-theme-gtk adwaita-icon-theme) ;;
   xfce)
     title="Xfce (as Xubuntu has it)"
     packages=(xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal x11-xkb-utils)
@@ -41,6 +44,10 @@ printf 'Package: elementary-xfce-icon-theme\nPin: version *\nPin-Priority: -1\n'
 sudo /usr/bin/apt-get update && sudo /usr/bin/apt-get install -y --no-install-recommends "${packages[@]}"
 ok=$?
 for p in "${extras[@]}"; do sudo /usr/bin/apt-get install -y --no-install-recommends "$p" || echo "(skipped $p)"; done
+# IceWM's wallpaper chooser: Nitrogen, or where a release has none, Azote (which sets the picture with feh)
+if [ "$kind" = icewm ] && ! command -v nitrogen >/dev/null 2>&1; then
+  for p in azote feh; do sudo /usr/bin/apt-get install -y --no-install-recommends "$p" || echo "(skipped $p)"; done
+fi
 sudo rm -f "$block"
 echo
 if [ "$ok" = 0 ]; then
