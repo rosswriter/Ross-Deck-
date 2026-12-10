@@ -16,9 +16,9 @@ case $kind in
     # IceWM alone first: apt refuses a whole list when one name is missing from a release, and Ubuntu 26.04 lacked one
     # of the first build's (the IceWM install then did nothing, and was offered again). Everything else is an extra,
     # tried one by one: xrdb for the text size (its own package now, x11-xserver-utils before), Nitrogen to choose the
-    # wallpaper, then a light file manager, terminal, editor and picture viewer
+    # wallpaper, jgmenu for the Applications menu (in the style of Xfce's Whisker Menu), then a light file manager, terminal, editor and picture viewer
     packages=(icewm)
-    extras=(x11-xkb-utils xrdb x11-xserver-utils nitrogen icewm-themes pcmanfm lxterminal mousepad gpicview
+    extras=(x11-xkb-utils xrdb x11-xserver-utils jgmenu nitrogen icewm-themes pcmanfm lxterminal mousepad gpicview
             yaru-theme-icon yaru-theme-gtk adwaita-icon-theme) ;;
   xfce)
     title="Xfce (as Xubuntu has it)"

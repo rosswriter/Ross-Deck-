@@ -279,8 +279,8 @@ mate_timing() {
 mark=$HOME/.local/share/rossdesk/$kind-set
 
 # IceWM's size: it has no settings service, so the text size is given to everything that draws. Its own fonts in the
-# themes are fixed in pixels (12 px whatever the dpi), so prefoverride, rewritten at every start, names them in points,
-# which the X resource Xft.dpi then scales, and scales its icons and title bars to match. GTK and Qt programs get the
+# themes are fixed in pixels (12 px whatever the dpi) and it doesn't scale them by Xft.dpi, so prefoverride, rewritten
+# at every start, gives them in pixels scaled to the text size, with its icons and title bars to match. GTK and Qt programs get the
 # same through GDK_DPI_SCALE and QT_FONT_DPI. A prefoverride you wrote yourself (without RossDesk's first line) is kept.
 icewm_size() {
   local dpi=$1 f
@@ -296,23 +296,23 @@ icewm_size() {
   mkdir -p "${po%/*}"
   {
     echo "# RossDesk: text size from the sign-in screen ($dpi dpi), rewritten at every start. To keep your own, delete this line."
-    echo 'TitleFontNameXft="sans-serif:size=10:bold"'
-    echo 'MenuFontNameXft="sans-serif:size=10"'
-    echo 'StatusFontNameXft="sans-serif:size=10"'
-    echo 'QuickSwitchFontNameXft="sans-serif:size=10"'
-    echo 'NormalButtonFontNameXft="sans-serif:size=10"'
-    echo 'ActiveButtonFontNameXft="sans-serif:size=10:bold"'
-    echo 'NormalTaskBarFontNameXft="sans-serif:size=10"'
-    echo 'ActiveTaskBarFontNameXft="sans-serif:size=10:bold"'
-    echo 'ToolButtonFontNameXft="sans-serif:size=10"'
-    echo 'NormalWorkspaceFontNameXft="sans-serif:size=10"'
-    echo 'ActiveWorkspaceFontNameXft="sans-serif:size=10:bold"'
-    echo 'MinimizedWindowFontNameXft="sans-serif:size=10"'
-    echo 'ListBoxFontNameXft="sans-serif:size=10"'
-    echo 'ToolTipFontNameXft="sans-serif:size=10"'
-    echo 'ClockFontNameXft="sans-serif:size=10"'
-    echo 'InputFontNameXft="monospace:size=10"'
-    echo 'LabelFontNameXft="sans-serif:size=10"'
+    echo "TitleFontNameXft=\"sans-serif:pixelsize=$(px 13):bold\""
+    echo "MenuFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "StatusFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "QuickSwitchFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "NormalButtonFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "ActiveButtonFontNameXft=\"sans-serif:pixelsize=$(px 13):bold\""
+    echo "NormalTaskBarFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "ActiveTaskBarFontNameXft=\"sans-serif:pixelsize=$(px 13):bold\""
+    echo "ToolButtonFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "NormalWorkspaceFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "ActiveWorkspaceFontNameXft=\"sans-serif:pixelsize=$(px 13):bold\""
+    echo "MinimizedWindowFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "ListBoxFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "ToolTipFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "ClockFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
+    echo "InputFontNameXft=\"monospace:pixelsize=$(px 13)\""
+    echo "LabelFontNameXft=\"sans-serif:pixelsize=$(px 13)\""
     echo "TitleBarHeight=$(px 22)"
     echo "MenuIconSize=$(px 16)"
     echo "SmallIconSize=$(px 16)"
@@ -322,6 +322,81 @@ icewm_size() {
     echo "BorderSizeY=$(px 4)"
   } > "$po"
   echo "== rossdesk-x11: IceWM sized for $dpi dpi (x$f)"
+}
+
+# IceWM's Applications menu: jgmenu (categories, icons, type to search, in the style of Xfce's Whisker Menu) in place
+# of IceWM's own start menu, opened by the Applications button at the taskbar's left, Super+Space or Alt+F1. Set at
+# every start, sized to the text size; RossDesk's own files only (each starts "# RossDesk"): yours are left alone.
+# Without jgmenu, IceWM's own start menu stays.
+icewm_menu() {
+  local dpi=${DD_X11_DPI:-} f po=$HOME/.icewm/prefoverride ours=0
+  case $dpi in ''|*[!0-9]*) dpi="" ;; esac
+  f=$(awk "BEGIN { printf \"%.2f\", ${dpi:-96} / 96 }")
+  px() { awk "BEGIN { printf \"%d\", $1 * $f + 0.5 }"; }
+  mine() { [ ! -e "$1" ] || head -1 "$1" | grep -q '^# RossDesk'; }
+  mkdir -p "$HOME/.icewm" "$HOME/.config/jgmenu"
+  if mine "$po"; then
+    ours=1
+    # with no text size chosen, icewm_size wrote nothing this time: last time's sizes go
+    [ -n "$dpi" ] || echo "# RossDesk: IceWM settings, rewritten at every start. To keep your own, delete this line." > "$po"
+  fi
+  if ! command -v jgmenu >/dev/null 2>&1; then
+    [ "$ours" = 1 ] && echo "TaskBarShowStartMenu=1" >> "$po"
+    return 0
+  fi
+  [ "$ours" = 1 ] && printf 'TaskBarShowStartMenu=0\nWin95Keys=0\n' >> "$po"
+  if mine "$HOME/.icewm/toolbar"; then
+    {
+      echo "# RossDesk: the taskbar's buttons, rewritten at every start. To keep your own, delete this line."
+      echo 'prog "Applications" start-here jgmenu_run'
+      command -v pcmanfm >/dev/null 2>&1 && echo 'prog "Files" system-file-manager pcmanfm'
+      command -v lxterminal >/dev/null 2>&1 && echo 'prog "Terminal" utilities-terminal lxterminal'
+    } > "$HOME/.icewm/toolbar"
+  fi
+  if mine "$HOME/.icewm/keys"; then
+    printf '%s\n' "# RossDesk: keys, rewritten at every start. To keep your own, delete this line." \
+      'key "Super+space" jgmenu_run' 'key "Alt+F1" jgmenu_run' > "$HOME/.icewm/keys"
+  fi
+  local rc=$HOME/.config/jgmenu/jgmenurc
+  if mine "$rc"; then
+    cat > "$rc" <<RC
+# RossDesk: the Applications menu, rewritten at every start (sized to the text size). To keep your own, delete this line.
+csv_cmd = apps
+tint2_look = 0
+position_mode = fixed
+menu_halign = left
+menu_valign = bottom
+menu_margin_x = 2
+menu_margin_y = $(px 30)
+menu_width = $(px 300)
+menu_padding_top = $(px 8)
+menu_padding_bottom = $(px 8)
+menu_padding_left = $(px 6)
+menu_padding_right = $(px 6)
+menu_radius = $(px 6)
+menu_border = 1
+item_height = $(px 30)
+item_padding_x = $(px 8)
+item_radius = $(px 4)
+icon_size = $(px 22)
+icon_text_spacing = $(px 10)
+font = Sans $(px 13)px
+arrow_string = ›
+search_empty_string = Type to search…
+sep_height = $(px 9)
+color_menu_bg = #2B2B2E 97
+color_menu_border = #45454B 100
+color_norm_bg = #2B2B2E 0
+color_norm_fg = #EDEDED 100
+color_sel_bg = #3D6FA8 100
+color_sel_fg = #FFFFFF 100
+color_sel_border = #3D6FA8 0
+color_sep_fg = #55555B 100
+color_title_fg = #9A9AA0 100
+color_title_bg = #2B2B2E 0
+color_scroll_ind = #9A9AA0 100
+RC
+  fi
 }
 
 # IceWM, the first time: its own settings folder with a start-up file that brings back the wallpaper chosen in
@@ -499,6 +574,7 @@ case $kind in
     gpu_setup
     set_keyboard
     set_text_size
+    icewm_menu
     leave_watch & watcher=$!
     run_session icewm-session
     rc=$?
