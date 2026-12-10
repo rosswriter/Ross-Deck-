@@ -6,7 +6,7 @@
 # installed first, with apt, in a terminal on the X server, and then started.
 set -u
 kind=${DD_DESKTOP_KIND:-mate}
-case $kind in mate|xfce|cinnamon-x11) ;; *) kind=mate ;; esac
+case $kind in mate|xfce|cinnamon-x11|icewm) ;; *) kind=mate ;; esac
 socket=/tmp/.X11-unix/X0
 for _ in $(seq 1 300); do [ -S "$socket" ] && break; sleep 0.1; done
 if [ ! -S "$socket" ]; then
@@ -32,7 +32,7 @@ echo "== rossdesk-x11: started at $(date +%H:%M:%S); OpenGL with $GALLIUM_DRIVER
 export WGPU_BACKEND=gl
 unset KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE KWIN_COMPOSE QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND
 # Without proot, the desktop's parts run like its other programs
-export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar:cinnamon-session:cinnamon:nemo:nemo-desktop:csd-xsettings"
+export DD_HANDOFF="${DD_HANDOFF:+$DD_HANDOFF:}mate-session:marco:mate-panel:caja:mate-settings-daemon:xfce4-session:xfwm4:xfce4-panel:xfdesktop:xfsettingsd:Thunar:cinnamon-session:cinnamon:nemo:nemo-desktop:csd-xsettings:icewm-session:icewm:icewmbg:icewmtray:nitrogen"
 echo "== rossdesk-x11: $kind on display $DISPLAY as $(id -un)"
 # ---- OpenGL on the Adreno GPU for the X11 desktop -------------------------------------------------------------
 # The system's own Mesa draws on the GPU through zink (OpenGL over the Turnip Vulkan driver), and on an Adreno 825 it
@@ -174,6 +174,7 @@ installed() {
     mate) command -v mate-session >/dev/null 2>&1 && command -v marco >/dev/null 2>&1 && command -v mate-panel >/dev/null 2>&1 ;;
     xfce) command -v xfce4-session >/dev/null 2>&1 && command -v xfwm4 >/dev/null 2>&1 && command -v xfce4-panel >/dev/null 2>&1 ;;
     cinnamon-x11) command -v cinnamon-session >/dev/null 2>&1 && command -v cinnamon >/dev/null 2>&1 ;;
+    icewm) command -v icewm-session >/dev/null 2>&1 && command -v icewm >/dev/null 2>&1 ;;
   esac
 }
 
@@ -208,7 +209,7 @@ for entry in "${ROSSDESK_AUTOSTART:-/etc/xdg/autostart}"/*.desktop; do
   esac
   own=$HOME/.config/autostart/$name
   if [ ! -e "$own" ] || grep -q '^X-RossDesk-Trimmed=1' "$own"; then
-    sed '/^NotShowIn=/d; /^X-RossDesk-Trimmed=/d; 0,/^\[Desktop Entry\]/s//[Desktop Entry]\nNotShowIn=MATE;XFCE;X-Cinnamon;\nX-RossDesk-Trimmed=1/' \
+    sed '/^NotShowIn=/d; /^X-RossDesk-Trimmed=/d; 0,/^\[Desktop Entry\]/s//[Desktop Entry]\nNotShowIn=MATE;XFCE;X-Cinnamon;IceWM;\nX-RossDesk-Trimmed=1/' \
       "$entry" > "$own"
   fi
 done
@@ -277,6 +278,30 @@ mate_timing() {
 
 mark=$HOME/.local/share/rossdesk/$kind-set
 
+# IceWM, the first time: its own settings folder with a start-up file that brings back the wallpaper chosen in
+# Nitrogen, Nitrogen pointed at the picture folders, and "Wallpaper" in the menu. What you change later is kept.
+icewm_setup() {
+  local d=$HOME/.icewm
+  mkdir -p "$d" "$HOME/.config/nitrogen" "$HOME/.local/share/applications" "$HOME/Pictures"
+  if [ ! -e "$d/startup" ]; then
+    printf '#!/bin/sh\n# Run by IceWM at every start. The wallpaper chosen in Nitrogen (menu: Wallpaper):\nnitrogen --restore &\n' > "$d/startup"
+    chmod +x "$d/startup"
+  fi
+  if [ ! -e "$d/preferences" ]; then
+    # nitrogen draws the wallpaper, so IceWM's own background program leaves it alone; the taskbar's clock in 24 hours
+    printf 'DesktopBackgroundColor="rgb:2E/3B/4E"\nDesktopBackgroundImage=""\nSupportSemitransparency=0\nTimeFormat="%%H:%%M"\nTaskBarShowWorkspaces=1\n' > "$d/preferences"
+  fi
+  if [ ! -e "$HOME/.config/nitrogen/nitrogen.cfg" ]; then
+    local dirs="" p
+    for p in "$HOME/Pictures" /usr/share/backgrounds /usr/share/wallpapers /usr/share/icewm/themes; do
+      [ -d "$p" ] && dirs="$dirs$p;"
+    done
+    printf '[nitrogen]\nview=icon\nrecurse=true\nsort=alpha\nicon_caps=false\ndirs=%s\n' "$dirs" > "$HOME/.config/nitrogen/nitrogen.cfg"
+  fi
+  local entry=$HOME/.local/share/applications/rossdesk-wallpaper.desktop
+  [ -e "$entry" ] || printf '[Desktop Entry]\nType=Application\nName=Wallpaper\nComment=Choose the desktop picture\nExec=nitrogen\nIcon=preferences-desktop-wallpaper\nCategories=Settings;DesktopSettings;\nOnlyShowIn=IceWM;\n' > "$entry"
+}
+
 # The keyboard layout, the first time each desktop starts: from Android's language and region (en_GB: the UK
 # layout), written into the desktop's own keyboard settings, where it can be changed afterwards.
 x11_layout() {
@@ -290,6 +315,11 @@ x11_layout() {
 }
 keyboard_mark=$HOME/.local/share/rossdesk/$kind-keyboard
 set_keyboard() {
+  # IceWM keeps no keyboard setting of its own: the layout is set at every start (~/.icewm/startup can change it after)
+  if [ "$kind" = icewm ]; then
+    command -v setxkbmap >/dev/null 2>&1 && setxkbmap -layout "$(x11_layout)" 2>/dev/null
+    return 0
+  fi
   [ -e "$keyboard_mark" ] && return 0
   local layout
   layout=$(x11_layout)
@@ -316,6 +346,8 @@ set_text_size() {
     mate) gsettings set org.mate.font-rendering dpi "$dpi" 2>/dev/null ;;
     xfce) xfconf-query -c xsettings -p /Xft/DPI -n -t int -s "$dpi" 2>/dev/null ;;
     cinnamon-x11) gsettings set org.cinnamon.desktop.interface text-scaling-factor "$(awk "BEGIN { print $dpi / 96 }")" 2>/dev/null ;;
+    # IceWM has no settings service: the X resource the toolkits read
+    icewm) printf 'Xft.dpi: %s\n' "$dpi" | xrdb -merge 2>/dev/null ;;
   esac
 }
 case $kind in
@@ -408,6 +440,17 @@ case $kind in
     rc=$?
     kill "$watcher" 2>/dev/null
     [ "$rc" = 0 ] || say "Cinnamon stopped ($rc). The session log has the details." ;;
+  icewm)
+    export XDG_CURRENT_DESKTOP=IceWM XDG_SESSION_DESKTOP=icewm DESKTOP_SESSION=icewm
+    icewm_setup
+    gpu_setup
+    set_keyboard
+    set_text_size
+    leave_watch & watcher=$!
+    run_session icewm-session
+    rc=$?
+    kill "$watcher" 2>/dev/null
+    [ "$rc" = 0 ] || say "IceWM stopped ($rc). The session log has the details." ;;
 esac
 echo "== rossdesk-x11: $kind ended ($rc)"
 exit $rc

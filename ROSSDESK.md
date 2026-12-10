@@ -47,6 +47,10 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
      language and region (en_GB: the UK layout), in the desktop's own keyboard settings. The sign-in screen's Text
      size (As set in the desktop, Large 120 dpi, Extra large 144 dpi) is set at every start. (An earlier Xfce and Cinnamon on
      Xwayland, in the Wayland window, were too slow and were dropped.)
+   - IceWM (X11) is the fastest and plainest of them: a window manager with a taskbar and a menu of the installed
+     programs. The first time you choose it, the installer adds IceWM, Nitrogen (to choose the wallpaper: "Wallpaper"
+     in IceWM's menu, brought back at every start by `~/.icewm/startup`), and a light file manager, terminal, editor
+     and picture viewer. Text size from the sign-in screen is set as the X resource `Xft.dpi`.
    - LXQt runs on labwc, as DroidDeck's own desktop did before KDE. The first time you choose it, it isn't
      installed yet: you get Plasma with a terminal installing LXQt with apt (from Ubuntu's own packages); sign in
      again afterwards.

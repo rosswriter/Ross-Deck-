@@ -1,5 +1,5 @@
 #!/bin/sh
-# RossDesk: leaves the desktop: KDE Plasma, LXQt, MATE, Xfce or Cinnamon. "signin" (Log Out) goes back to RossDesk's sign-in screen,
+# RossDesk: leaves the desktop: KDE Plasma, LXQt, MATE, Xfce, Cinnamon or IceWM. "signin" (Log Out) goes back to RossDesk's sign-in screen,
 # "android" (Quit to Android) to Android's home screen; the choice is left in rossdesk-leave beside DroidDeck's
 # android-clipboard file, where the app reads it when the desktop ends. Logging out from a desktop's own menu leaves
 # no choice, which the app takes as Log Out.
@@ -13,5 +13,7 @@ case ${XDG_CURRENT_DESKTOP:-} in
   MATE) exec mate-session-save --force-logout ;;
   XFCE) exec xfce4-session-logout --logout --fast ;;
   X-Cinnamon) exec cinnamon-session-quit --logout --no-prompt ;;
+  # IceWM: its window manager told to end, which ends icewm-session with it
+  IceWM) icesh exit 2>/dev/null || pkill -TERM -u "$(id -u)" -x icewm-session; exit 0 ;;
 esac
 exec dbus-send --session --print-reply --type=method_call --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout

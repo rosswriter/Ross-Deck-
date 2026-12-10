@@ -7,7 +7,7 @@ import java.security.SecureRandom
 /**
  * RossDesk: the sign-in screen's settings. The name is the Linux user the app's own uid is called in /etc/passwd
  * (DroidDeck calls it root) and whose home, /home/NAME, the desktop runs in; the desktop is KDE Plasma or LXQt, or MATE,
- * Xfce or Cinnamon on RossDesk's X server. The
+ * Xfce, Cinnamon or IceWM on RossDesk's X server. The
  * password, when one is set, only guards the sign-in screen; Linux itself has none (sudo works as before).
  */
 object RossSignIn {
@@ -17,9 +17,13 @@ object RossSignIn {
     const val XFCE = "xfce"
     /** Cinnamon on the X server ("cinnamon" alone, from an early Xwayland attempt, still means Plasma). */
     const val CINNAMON = "cinnamon-x11"
-    private val DESKTOPS = setOf(PLASMA, LXQT, MATE, XFCE, CINNAMON)
+    /** IceWM: a very fast, plain window manager with a taskbar, and Nitrogen to choose the wallpaper. */
+    const val ICEWM = "icewm"
+    private val DESKTOPS = setOf(PLASMA, LXQT, MATE, XFCE, CINNAMON, ICEWM)
     /** The desktops on RossDesk's own X server (Termux:X11's) rather than on its Wayland display. */
-    private val X11_DESKTOPS = setOf(MATE, XFCE, CINNAMON)
+    private val X11_DESKTOPS = setOf(MATE, XFCE, CINNAMON, ICEWM)
+
+    fun isX11(desktop: String): Boolean = desktop in X11_DESKTOPS
 
     /** Text size on the X11 desktops: as set in the desktop itself, or 120 or 144 dpi at every start. */
     const val TEXT_DESKTOP = "desktop"
@@ -66,6 +70,7 @@ object RossSignIn {
             MATE -> has("mate-session", "marco", "mate-panel")
             XFCE -> has("xfce4-session", "xfwm4", "xfce4-panel")
             CINNAMON -> has("cinnamon-session", "cinnamon")
+            ICEWM -> has("icewm-session", "icewm")
             LXQT -> has("labwc", "lxqt-panel")
             else -> true
         }

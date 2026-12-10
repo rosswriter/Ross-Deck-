@@ -96,7 +96,7 @@ class DesktopChoiceTest(unittest.TestCase):
     def test_the_session_status_is_the_desktop_s(self):
         tail = SCRIPT[SCRIPT.index("as_user="):SCRIPT.index("exit $rc")]
         for kind, labwc, expect in [("plasma", False, "plasma:3"), ("lxqt", True, "lxqt:5"), ("lxqt", False, "plasma:3"),
-                                    ("xfce", False, "x11:7"), ("mate", False, "x11:7"), ("cinnamon-x11", False, "x11:7"),
+                                    ("xfce", False, "x11:7"), ("mate", False, "x11:7"), ("cinnamon-x11", False, "x11:7"), ("icewm", False, "x11:7"),
                                     ("cinnamon", False, "plasma:3")]:
             with tempfile.TemporaryDirectory() as tmp:
                 stubs = ('dbus-run-session() { case $2 in startplasma-wayland) echo plasma; return 3 ;; */rossdesk-x11) echo x11; return 7 ;; *) echo lxqt; return 5 ;; esac; }\n'
@@ -128,6 +128,13 @@ class DesktopChoiceTest(unittest.TestCase):
         self.assertIn('const val MATE = "mate"', kotlin)
         self.assertIn('const val XFCE = "xfce"', kotlin)
         self.assertIn('const val CINNAMON = "cinnamon-x11"', kotlin)
+        self.assertIn('const val ICEWM = "icewm"', kotlin)
+        self.assertIn("run_session icewm-session", x11)
+        self.assertIn("nitrogen --restore", x11)
+        self.assertIn("icewm)", (DESKTOP / "rossdesk-install-x11").read_text())
+        self.assertIn("nitrogen", (DESKTOP / "rossdesk-install-x11").read_text())
+        self.assertIn("IceWM) icesh exit", leave)
+        self.assertIn("mate|xfce|cinnamon-x11|icewm) desktop_start=x11", SCRIPT)
         self.assertIn('"DD_X11_DPI="', (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt").read_text())
         service = (ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt").read_text()
         self.assertIn("RossSignIn.x11(this)", service)

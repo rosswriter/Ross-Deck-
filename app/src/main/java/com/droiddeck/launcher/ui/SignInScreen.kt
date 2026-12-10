@@ -74,7 +74,7 @@ private val Line = Color(0xFF2A3B57)
 
 /**
  * RossDesk: the sign-in screen shown before the Linux desktop starts - the user's name, the password if one is set,
- * and KDE Plasma, LXQt, MATE, Xfce or Cinnamon. It fills the screen, like a desktop's login screen. [onSignIn] runs once the choices are
+ * and KDE Plasma, LXQt, MATE, Xfce, Cinnamon or IceWM. It fills the screen, like a desktop's login screen. [onSignIn] runs once the choices are
  * saved; [onSettings] shows DroidDeck's own screen (its settings); Back ([onBack]) leaves for Android's home screen.
  * While Android hasn't given RossDesk access to all files, it says so first, with the button that asks.
  */
@@ -226,6 +226,7 @@ fun SignInScreen(
                             Triple(RossSignIn.MATE, "MATE (X11)", "Classic and fast"),
                             Triple(RossSignIn.XFCE, "Xfce (X11)", "Light, as Xubuntu"),
                             Triple(RossSignIn.CINNAMON, "Cinnamon (X11)", "As Linux Mint"),
+                            Triple(RossSignIn.ICEWM, "IceWM (X11)", "Very fast and plain"),
                         )
                         for (row in all.chunked(3)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -241,7 +242,7 @@ fun SignInScreen(
                             }
                         }
                     }
-                    if (desktop == RossSignIn.MATE || desktop == RossSignIn.XFCE || desktop == RossSignIn.CINNAMON) Group("Text size") {
+                    if (RossSignIn.isX11(desktop)) Group("Text size") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             for ((value, label) in listOf(
                                 RossSignIn.TEXT_DESKTOP to ("As set" to "In the desktop"),

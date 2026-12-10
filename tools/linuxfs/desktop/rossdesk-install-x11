@@ -1,5 +1,5 @@
 #!/bin/bash
-# RossDesk: installs an X11 desktop, MATE, Xfce (as Xubuntu has it) or Cinnamon, with apt, in a terminal on RossDesk's X server.
+# RossDesk: installs an X11 desktop, MATE, Xfce (as Xubuntu has it), Cinnamon or IceWM (with Nitrogen for the wallpaper), with apt, in a terminal on RossDesk's X server.
 # Started by rossdesk-x11 the first time that desktop is chosen; the desktop starts once this window closes. The
 # desktop itself, then the extras one by one, so a name a release lacks doesn't stop the rest. No screen locker
 # (there is no password check here) and no login manager (RossDesk's sign-in is that).
@@ -11,6 +11,12 @@ case $kind in
               gnome-terminal dconf-cli x11-xkb-utils)
     extras=(cinnamon-l10n nemo-fileroller file-roller gnome-text-editor eog gnome-calculator gnome-system-monitor
             yaru-theme-gtk yaru-theme-icon adwaita-icon-theme) ;;
+  icewm)
+    title="IceWM"
+    # IceWM itself (window manager, taskbar, menu of the installed programs), xrdb for the text size, Nitrogen to
+    # choose the wallpaper; then a light file manager, terminal, editor and picture viewer
+    packages=(icewm x11-xkb-utils x11-xserver-utils nitrogen)
+    extras=(icewm-themes pcmanfm lxterminal mousepad gpicview yaru-theme-icon yaru-theme-gtk adwaita-icon-theme) ;;
   xfce)
     title="Xfce (as Xubuntu has it)"
     packages=(xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal x11-xkb-utils)
