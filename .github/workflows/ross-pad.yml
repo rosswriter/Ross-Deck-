@@ -45,7 +45,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./built/rpad_*_all.deb \
-            xvfb xauth hunspell-en-gb fonts-dejavu-core
+            xvfb xauth hunspell-en-gb hunspell-en-us fonts-dejavu-core
       - name: Ross Pad's tests
         run: GSK_RENDERER=cairo xvfb-run -a python3 tools/ross-pad/tests/test_rpad.py /usr/bin/rpad /tmp/rpad-test
 
