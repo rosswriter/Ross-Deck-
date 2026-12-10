@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="48" fill="#1E4E79"/>
+  <rect x="44" y="30" width="168" height="196" rx="14" fill="#FBF8F1"/>
+  <path d="M176 30 h22 a14 14 0 0 1 14 14 v22 z" fill="#D9D2C3"/>
+  <g fill="#C9C1B0">
+    <rect x="66" y="176" width="124" height="7" rx="3.5"/>
+    <rect x="66" y="192" width="92" height="7" rx="3.5"/>
+  </g>
+  <text x="128" y="152" text-anchor="middle" font-family="DejaVu Sans, Inter, Arial, sans-serif"
+        font-weight="bold" font-size="92" letter-spacing="-2" fill="#1E8449">RP</text>
+</svg>

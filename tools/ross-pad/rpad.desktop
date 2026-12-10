@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Ross Pad
+GenericName=Text Editor
+Comment=Markdown and text editor with a preview and a list of open documents
+Exec=rpad %F
+Icon=ross-pad
+Terminal=false
+Type=Application
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;application/json;

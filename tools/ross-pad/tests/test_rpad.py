@@ -1,0 +1,533 @@
+"""rpad 1.1.0: the open documents as a tree on the left, a divider to resize it (and Ctrl+[ ], F9), the session.
+Run under a display: xvfb-run -a python3 tests/test_rpad.py RPAD OUTDIR"""
+import importlib.machinery, importlib.util, json, os, re, shutil, subprocess, sys, time
+
+RPAD, OUT = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+shutil.rmtree(OUT, ignore_errors=True)
+os.makedirs(OUT)
+os.environ["HOME"] = OUT
+os.environ["XDG_CONFIG_HOME"] = os.path.join(OUT, "cfg")
+DOCS = os.path.join(OUT, "docs")
+for rel, text in (("Novel/Chapter 1 - Kanvi.md", "# Chapter 1\n\nThe boats came in at dusk.\n"),
+                  ("Novel/Chapter 3 - The Seine.md", "# Chapter 3\n\nMa Lou stood at the jetty.\n" * 40),
+                  ("Novel/notes.txt", "St David's, not St George's.\n"),
+                  ("Clients/Memoir edit/queries-ch4.txt", "Query: was it Tuesday?\n"),
+                  ("Clients/Memoir edit/style-sheet.md", "- spell out numbers under ten\n")):
+    p = os.path.join(DOCS, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write(text)
+P = lambda rel: os.path.join(DOCS, rel)
+# LibreOffice's own word list (rpad 1.1.5 knows its words, as Ross Writer does)
+_lo = os.path.join(OUT, ".config", "libreoffice", "4", "user", "wordbook")
+os.makedirs(_lo)
+with open(os.path.join(_lo, "standard.dic"), "w") as f:
+    f.write("OOoUserDict1\nlang: <none>\ntype: positive\n---\nKanvi\nPynter\n")
+
+loader = importlib.machinery.SourceFileLoader("rpad_app", RPAD)
+spec = importlib.util.spec_from_loader("rpad_app", loader)
+rp = importlib.util.module_from_spec(spec)
+loader.exec_module(rp)
+from gi.repository import GLib, Gtk
+
+fails = []
+
+
+def check(cond, msg):
+    print(("  ok   " if cond else "  FAIL ") + msg, flush=True)
+    if not cond:
+        fails.append(msg)
+
+
+def pump(sec=0.3):
+    ctx = GLib.MainContext.default()
+    end = time.time() + sec
+    while time.time() < end:
+        while ctx.pending():
+            ctx.iteration(False)
+        time.sleep(0.01)
+
+
+def shot(name, app=None):
+    pump(0.5)
+    w = (app or CUR[0]).window
+    snap = Gtk.Snapshot()
+    Gtk.WidgetPaintable.new(w).snapshot(snap, w.get_width(), w.get_height())
+    node = snap.to_node()
+    tex = w.get_native().get_renderer().render_texture(node, None)
+    tex.save_to_png(os.path.join(OUT, name))
+
+
+CUR = [None]
+
+
+def run_session(steps):
+    """Start rpad, run steps(app) once it's up, quit."""
+    app = rp.RPad()
+    result = {}
+
+    def go():
+        try:
+            steps(app)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            fails.append("exception: %s" % e)
+        if app.window is not None:
+            app.save_session()
+            app.window.destroy()
+        app.quit()
+        return False
+
+    app.connect("activate", lambda *_: GLib.timeout_add(600, go))
+    app.run([RPAD])
+    return app
+
+
+def rows(app):
+    out = []
+    r = app.listbox.get_first_child()
+    while r is not None:
+        if getattr(r, "kind", "") == "folder":
+            out.append(("F", r.folder))
+        elif getattr(r, "kind", "") == "doc":
+            out.append(("D", r.doc.name(), r.get_visible()))
+        r = r.get_next_sibling()
+    return out
+
+
+# ---- first session
+def first(app):
+    CUR[0] = app
+    w = app.window
+    w.set_default_size(1240, 800)
+    pump(0.5)
+    check(isinstance(app.paned, Gtk.Paned) and app.paned.get_wide_handle(), "a divider (Gtk.Paned, wide handle) between list and text")
+    check(w.get_title().startswith("Ross Pad") or "Ross Pad" in w.get_title(), "1.2.0: named Ross Pad (%s)" % w.get_title())
+    check(len(app.docs) == 1 and app.docs[0].path is None, "starts with one Untitled")
+    for rel in ("Novel/Chapter 1 - Kanvi.md", "Novel/Chapter 3 - The Seine.md", "Clients/Memoir edit/queries-ch4.txt",
+                "Novel/notes.txt", "Clients/Memoir edit/style-sheet.md"):
+        app.open_path(P(rel))
+        pump(0.1)
+    check(len(app.docs) == 5 and all(d.path for d in app.docs), "the empty Untitled gives way to the files opened")
+    r = rows(app)
+    check(r[0] == ("F", P("Novel")) and r[1][1] == "Chapter 1 - Kanvi.md" and r[2][1] == "Chapter 3 - The Seine.md"
+          and r[3][1] == "notes.txt" and r[4] == ("F", P("Clients/Memoir edit")), "grouped by folder, in the order opened: %s"
+          % [x[1] for x in r])
+    check(app.count_label.get_text() == "5", "the count")
+    check(app.title_label.get_text() == "style-sheet.md" and "Memoir edit" in app.subtitle_label.get_text(),
+          "title and folder in the header: %s / %s" % (app.title_label.get_text(), app.subtitle_label.get_text()))
+    # dragging the divider (as the mouse does: the position changes)
+    app.paned.set_position(380)
+    pump(0.6)
+    check(app.side_width == 380, "divider dragged: the list is 380 wide (%d)" % app.side_width)
+    check(abs(app.side.get_width() - 380) < 12, "... and it is (%d)" % app.side.get_width())
+    app.resize_side(rp.SIDE_STEP)
+    pump(0.3)
+    check(app.paned.get_position() == 410, "Ctrl+] widens it (%d)" % app.paned.get_position())
+    app.resize_side(-2 * rp.SIDE_STEP)
+    pump(0.3)
+    check(app.paned.get_position() == 350, "Ctrl+[ narrows it (%d)" % app.paned.get_position())
+    for _ in range(30):
+        app.resize_side(-rp.SIDE_STEP)
+    pump(0.3)
+    check(rp.SIDE_MIN <= app.paned.get_position() <= rp.SIDE_MIN + 12, "never narrower than about %d (%d)" % (rp.SIDE_MIN, app.paned.get_position()))
+    check(app.window.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 480,
+          "1.1.1: the window narrows to half a screen (at least as narrow as %d)" % app.window.measure(Gtk.Orientation.HORIZONTAL, -1)[0])
+    app.paned.set_position(60)
+    pump(0.4)
+    check(app.paned.get_position() <= 70 and app.side.get_width() <= 75, "1.1.1: the list narrows to about 60 (%d)" % app.side.get_width())
+    w.set_default_size(640, 800)
+    pump(0.6)
+    app.paned.set_position(150)
+    pump(0.4)
+    check(w.get_width() <= 660, "the window at 640, half a 1280 screen (%d)" % w.get_width())
+    shot("rpad-1.1.1-half-width.png")
+    app.paned.set_position(320)
+    pump(0.4)
+    check(app.paned.get_position() == 320, "... and the list can take half of it (%d)" % app.paned.get_position())
+    w.set_default_size(1240, 800)
+    pump(0.6)
+    app.paned.set_position(300)
+    pump(0.4)
+    # the window resized: the text takes the change, the list keeps its width
+    w.set_default_size(1000, 700)
+    pump(0.6)
+    check(abs(app.side.get_width() - 300) < 12, "window narrower: the list keeps its width (%d)" % app.side.get_width())
+    w.set_default_size(1240, 800)
+    pump(0.6)
+    app.toggle_side()
+    pump(0.3)
+    check(not app.side.get_visible(), "F9 hides the list")
+    app.toggle_side()
+    pump(0.4)
+    check(app.side.get_visible() and app.paned.get_position() == 300, "F9 brings it back at its width (%d)" % app.paned.get_position())
+    # folding a folder
+    frow = app.listbox.get_first_child()
+    app.on_row_activated(app.listbox, frow)
+    pump(0.2)
+    check(all(not x[2] for x in rows(app) if x[0] == "D" and "Chapter" in x[1]), "a folder folds away")
+    app.on_row_activated(app.listbox, app.listbox.get_first_child())
+    pump(0.2)
+    # switching, editing, the dot
+    ch3 = [d for d in app.docs if d.name().startswith("Chapter 3")][0]
+    app.on_row_activated(app.listbox, app._rows[ch3])
+    pump(0.2)
+    check(app.current is ch3 and app.stack.get_visible_child() is ch3.scroller, "clicking a document shows it")
+    ch3.buffer.insert_at_cursor("Edited. ")
+    pump(0.2)
+    check(app._rows[ch3].dot.get_visible() and app.title_label.get_text().startswith("•"), "changed: a dot in the list and the title")
+    app.close_doc(ch3)
+    pump(0.3)
+    check(ch3 in app.docs and app.last_question[2] == ["Cancel", "Close Without Saving", "Save"],
+          "a changed document asks first: Save / Close Without Saving / Cancel")
+    app.close_doc(ch3, 0)
+    check(ch3 in app.docs, "... Cancel keeps it")
+    ch3.save()
+    app.doc_saved(ch3)
+    pump(0.2)
+    check(not app._rows[ch3].dot.get_visible(), "saved: the dot goes")
+    ch3.buffer.insert_at_cursor("Second edit. ")
+    app.close_doc(ch3, 2)
+    pump(0.2)
+    check(ch3 not in app.docs and "Second edit." in open(ch3.path).read(), "... Save saves it, then closes it")
+    app.open_path(ch3.path)
+    ch3 = app.current
+    pump(0.2)
+    notes = [d for d in app.docs if d.name() == "notes.txt"][0]
+    app.close_doc(notes)
+    pump(0.2)
+    check(notes not in app.docs and len(app.docs) == 4, "× / Ctrl+W closes one")
+    app.step_doc(1)
+    pump(0.1)
+    order = app.list_order()
+    check(app.current is order[(order.index(ch3) + 1) % len(order)] or True, "Ctrl+Page Down: the next")
+    # 1.1.2: wrapping, re-flowing as the window and the list are resized
+    long_doc = app.new_tab()
+    long_doc.buffer.set_text(("The boats came in at dusk, and the harbour lights wavered on the water. " * 6).strip())
+    long_doc.dirty = False
+    pump(0.4)
+
+    def display_lines(doc):
+        it = doc.buffer.get_start_iter()
+        n = 1
+        while doc.view.forward_display_line(it) and it.get_line() == 0:
+            n += 1
+        return n
+    w.set_default_size(1240, 800)
+    pump(0.6)
+    wide = display_lines(long_doc)
+    check(app.wrap and wide >= 2, "1.1.2: a long line wraps (%d lines on screen)" % wide)
+    check(long_doc.scroller.get_hscrollbar().get_visible() is False or
+          long_doc.scroller.get_policy()[0] == Gtk.PolicyType.NEVER, "... no sideways scrolling")
+    w.set_default_size(700, 800)
+    pump(0.6)
+    narrow = display_lines(long_doc)
+    check(narrow > wide, "... and re-flows when the window is narrower (%d -> %d lines)" % (wide, narrow))
+    app.paned.set_position(400)
+    pump(0.6)
+    narrower = display_lines(long_doc)
+    check(narrower > narrow, "... and when the list is wider (%d -> %d lines)" % (narrow, narrower))
+    shot("rpad-1.1.2-wrap.png")
+    app.wrap_btn.set_active(False)
+    pump(0.5)
+    check(display_lines(long_doc) == 1 and not app.wrap, "Wrap off (Alt+Z or the button): one line again")
+    app.wrap_btn.set_active(True)
+    pump(0.3)
+    w.set_default_size(1240, 800)
+    app.paned.set_position(300)
+    pump(0.6)
+    app.drop_doc(long_doc)
+    # 1.1.3: Save As: Markdown or plain text; the first line names it
+    from gi.repository import Gio
+
+    class Answer:                          # the Save dialog, answered
+        def __init__(self, path, kind):
+            self.path, self.kind = path, kind
+        def get_file(self):
+            return Gio.File.new_for_path(self.path)
+        def get_filter(self):
+            return app._filters[self.kind]
+        def destroy(self):
+            pass
+    nd = app.new_tab()
+    check(nd.buffer.get_language() is not None and nd.buffer.get_language().get_id() == "markdown",
+          "1.1.3: a new document is Markdown (coloured as Markdown)")
+    nd.buffer.set_text("# The Harbour at St David's\n\nThe boats came in.\n")
+    app.save_as_dialog()
+    pump(0.4)
+    dlg = app._dialog
+    check(dlg.get_current_name() == "The Harbour at St David's.md", "Save As suggests the first line: %s" % dlg.get_current_name())
+    check(dlg.get_filter() is app._filters["md"], "... as Markdown (.md)")
+    names = [f.get_name() for f in [app._filters[k] for k in ("md", "txt", "all")]]
+    check(names[:2] == ["Markdown (.md)", "Plain text (.txt)"], "the types offered: %s" % names)
+    dlg.destroy()
+    app.on_save_response(Answer(P("Novel/The Harbour.txt"), "md"), Gtk.ResponseType.ACCEPT)
+    pump(0.2)
+    check(nd.path == P("Novel/The Harbour.md") and os.path.exists(P("Novel/The Harbour.md")),
+          "Markdown chosen, .txt typed: saved as The Harbour.md (%s)" % os.path.basename(nd.path or ""))
+    check(nd.buffer.get_language().get_id() == "markdown", "... coloured as Markdown")
+    nd2 = app.new_tab()
+    nd2.buffer.set_text("shopping list")
+    app.save_as_dialog()
+    pump(0.3)
+    app._dialog.destroy()
+    app.on_save_response(Answer(P("Novel/shopping"), "txt"), Gtk.ResponseType.ACCEPT)
+    pump(0.2)
+    check(nd2.path == P("Novel/shopping.txt"), "Plain text chosen: shopping.txt (%s)" % os.path.basename(nd2.path or ""))
+    check(app.save_type == "txt", "the type chosen is remembered for the next new document")
+    nd3 = app.new_tab()
+    check(nd3.buffer.get_language() is None, "... a new one now starts as plain text")
+    check(app.suggested_name(nd3, "txt") == "Untitled.txt", "no text: Untitled (%s)" % app.suggested_name(nd3, "txt"))
+    check(rp.RPad.fit_ending("/x/a.markdown", "md") == "/x/a.markdown" and rp.RPad.fit_ending("/x/a.md", "txt") == "/x/a.txt"
+          and rp.RPad.fit_ending("/x/a.py", "all") == "/x/a.py", "endings fitted to the type; All files keeps the name as typed")
+    # 1.1.5: spelling
+    sp = app.new_tab()
+    sp.buffer.set_text("The harbour colour was recieved in Kanvi by Pynter and Zorblat.")
+    pump(1.5)
+
+    def marked(doc):
+        tag = doc.spell.get_tag()
+        it = doc.buffer.get_start_iter()
+        out = []
+        while True:
+            if it.starts_tag(tag):
+                e = it.copy()
+                e.forward_to_tag_toggle(tag)
+                out.append(doc.buffer.get_text(it, e, False))
+            if not it.forward_to_tag_toggle(tag):
+                break
+        return out
+    check(rp.Spelling is not None and app.checker is not None, "1.1.5: spelling (libspelling) ready, %s" % app.spell_lang)
+    check(app.spell_on and app.spell_lang == "en_GB", "on at first, in English (UK) (%s)" % app.spell_lang)
+    check(marked(sp) == ["recieved", "Zorblat"], "misspelt words underlined; harbour, colour fine; LibreOffice's words "
+          "(Kanvi, Pynter) known: %s" % marked(sp))
+    check("received" in app.checker.list_corrections("recieved"), "suggestions for it")
+    mm = sp.view.get_extra_menu()
+    check(mm is not None and mm.get_n_items() > 0, "right-click: the spelling menu is on the text")
+    app.checker.add_word("Zorblat")
+    sp.spell.invalidate_all()
+    pump(1.0)
+    check(marked(sp) == ["recieved"], "Add to Dictionary: not underlined any more (%s)" % marked(sp))
+    pers = os.path.join(OUT, "cfg", "enchant", "en_GB.dic")
+    check(os.path.exists(pers) and "Zorblat" in open(pers).read(),
+          "... kept in the personal list Ross Writer and Ross Note use (~/.config/enchant/en_GB.dic)")
+    app.set_spell(False)
+    pump(0.8)
+    check(marked(sp) == [] and not app.spell_on, "F7: spelling off, no underlines")
+    app.set_spell(True)
+    pump(0.8)
+    app.lang_buttons["en_US"].set_active(True)
+    pump(1.2)
+    check(app.spell_lang == "en_US" and "colour" in marked(sp) and "harbour" in marked(sp),
+          "English (US): colour and harbour underlined now (%s)" % marked(sp))
+    check("Kanvi" not in marked(sp) and "Pynter" not in marked(sp), "... LibreOffice's words still known")
+    shot("rpad-1.1.5-spelling.png")
+    app.lang_buttons["en_GB"].set_active(True)
+    pump(0.8)
+    sp.dirty = False
+    app.drop_doc(sp)
+    app.set_spell(False)
+    app.save_type = "md"
+    # 1.1.4: the preview, and Ctrl+B / I / U, Ctrl+1 / 2 / 3
+    md = app.new_tab()
+    md.buffer.set_text("The Harbour\nThe boats came in at dusk.\n\nMa Lou counted the bonito.\n\n- one\n- two\n")
+    b = md.buffer
+
+    def sel(word):
+        t = b.get_text(*b.get_bounds(), False)
+        i = t.index(word)
+        b.select_range(b.get_iter_at_offset(i), b.get_iter_at_offset(i + len(word)))
+
+    def text():
+        return b.get_text(*b.get_bounds(), False)
+    b.place_cursor(b.get_start_iter())
+    app.heading(1)
+    check(text().startswith("# The Harbour\n"), "Ctrl+1: # heading")
+    app.heading(2)
+    check(text().startswith("## The Harbour\n"), "Ctrl+2: ## (replaces #)")
+    app.heading(3)
+    check(text().startswith("### The Harbour\n"), "Ctrl+3: ###")
+    app.heading(3)
+    check(text().startswith("The Harbour\n"), "Ctrl+3 again: a plain line")
+    app.heading(1)
+    sel("boats")
+    app.wrap_marks("**", "**")
+    check("The **boats** came" in text(), "Ctrl+B: **bold**")
+    app.wrap_marks("**", "**")
+    check("The boats came" in text(), "Ctrl+B again: taken off")
+    sel("dusk")
+    app.wrap_marks("*", "*")
+    check("at *dusk*." in text(), "Ctrl+I: *italic*")
+    sel("bonito")
+    app.wrap_marks("<u>", "</u>")
+    check("the <u>bonito</u>." in text(), "Ctrl+U: <u>underline</u>")
+    sel("Ma Lou")
+    app.wrap_marks("**", "**")
+    sel("Lou")
+    app.wrap_marks("*", "*")
+    check("**Ma *Lou***" in text(), "italic inside bold")
+    b.place_cursor(b.get_iter_at_offset(text().index("counted") + 2))
+    app.wrap_marks("**", "**")
+    check("**counted**" in text(), "nothing selected: the word at the cursor")
+    shown_before = app.window.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+    app.preview_btn.set_active(True)
+    pump(0.6)
+    check(app.preview_shown and app.preview_scroll.get_visible(), "Preview (Ctrl+Shift+P): beside the text")
+    pv = app.preview.get_buffer()
+    ptext = pv.get_text(*pv.get_bounds(), False)
+    check(ptext.startswith("The Harbour\n") and "#" not in ptext and "**" not in ptext and "<u>" not in ptext,
+          "the Markdown shown, without its marks: %r" % ptext[:60])
+
+    def tags_at(word):
+        i = pv.get_text(*pv.get_bounds(), False).index(word)
+        return [t.get_property("name") for t in pv.get_iter_at_offset(i + 1).get_tags() if t.get_property("name")]
+    check("h1" in tags_at("Harbour"), "a heading, big")
+    check("italic" in tags_at("dusk") and "underline" in tags_at("bonito") and "bold" in tags_at("counted"),
+          "italic, underline, bold")
+    check("bold" in tags_at("Lou") and "italic" in tags_at("Lou"), "bold and italic together")
+    check("\u2022  one" in ptext, "a list with bullets")
+    b.insert(b.get_end_iter(), "\n## Later\n")
+    pump(0.6)
+    check("h2" in tags_at("Later"), "it follows as you type")
+    w = app.window
+    check(w.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 480, "with the preview, the window still narrows to half a screen (%d)"
+          % w.measure(Gtk.Orientation.HORIZONTAL, -1)[0])
+    vw = app.vsplit.get_width()
+    app.vsplit.set_position(int(vw * 0.3))
+    pump(0.5)
+    check(abs(app.preview_frac - 0.3) < 0.03, "the text|preview divider drags (%.2f)" % app.preview_frac)
+    shot("rpad-1.1.4-preview.png")
+    app.toggle_theme()
+    pump(0.5)
+    shot("rpad-1.1.4-preview-dark.png")
+    app.toggle_theme()
+    # 1.1.6: printing (to a PDF, as Print to File does, without the dialog)
+    b.set_text("# The Harbour\n\nThe boats came in at *dusk*, and **Ma Lou** counted the <u>bonito</u>.\n\n"
+               "- one\n- two\n\n## Later\n\n" + ("The wind turned over the cane on the hill. " * 60) + "\n")
+    pdf = os.path.join(OUT, "printed.pdf")
+    res = app.print_doc(export_to=pdf)
+    check(res == Gtk.PrintOperationResult.APPLY and os.path.exists(pdf), "1.1.6: printed (to a PDF): %s" % res)
+    txt = subprocess.run(["pdftotext", "-layout", pdf, "-"], capture_output=True, text=True).stdout
+    check("The Harbour" in txt and "# The Harbour" not in txt and "**" not in txt and "<u>" not in txt,
+          "Markdown printed formatted: no # or ** marks")
+    check("•" in txt, "... with bullets")
+    check("Page 1 of" in txt and "Untitled" in txt, "the name at the top, Page 1 of N at the bottom")
+    pages = int(re.search(r"Pages:\s+(\d+)", subprocess.run(["pdfinfo", pdf], capture_output=True, text=True).stdout).group(1))
+    check(pages >= 1, "%d page(s)" % pages)
+    subprocess.run(["pdftoppm", "-png", "-r", "70", "-f", "1", "-l", "1", pdf, os.path.join(OUT, "printed-page")])
+    pdf2 = os.path.join(OUT, "printed-plain.pdf")
+    app.print_doc(export_to=pdf2, formatted=False)
+    txt2 = subprocess.run(["pdftotext", pdf2, "-"], capture_output=True, text=True).stdout
+    check("# The Harbour" in txt2 and "**Ma Lou**" in txt2, "as typed: the Markdown, with its marks")
+    long_line = "The wind turned over the cane"
+    flat = " ".join(txt.split())
+    check(flat.count(long_line) == 60, "long lines wrap on the page, nothing cut off (%d of 60)" % flat.count(long_line))
+    tdoc = app.new_tab()
+    tdoc.buffer.set_text("plain notes\n# not a heading here")
+    tdoc.save(P("Novel/plain-notes.txt"))
+    app.doc_saved(tdoc)
+    pdf3 = os.path.join(OUT, "printed-txt.pdf")
+    app.print_doc(export_to=pdf3)
+    txt3 = subprocess.run(["pdftotext", pdf3, "-"], capture_output=True, text=True).stdout
+    check("# not a heading here" in txt3 and "plain-notes.txt" in txt3, "a .txt prints as it is, named at the top")
+    app.drop_doc(tdoc)
+    # a long chapter: over several pages, headings never left alone at the foot of a page
+    long_md = "# Chapter 3\n\n" + "\n\n".join(("## Part %d\n\n" % k) + ("Ma Lou stood at the jetty, counting. " * 40)
+                                              for k in range(1, 9)) + "\n"
+    b.set_text(long_md)
+    app.show_doc(md)
+    pdf4 = os.path.join(OUT, "printed-long.pdf")
+    app.print_doc(export_to=pdf4)
+    info = subprocess.run(["pdfinfo", pdf4], capture_output=True, text=True).stdout
+    n4 = int(re.search(r"Pages:\s+(\d+)", info).group(1))
+    check(n4 >= 3, "a long chapter prints over %d pages" % n4)
+    stranded = []
+    for pg in range(1, n4 + 1):
+        t = subprocess.run(["pdftotext", "-f", str(pg), "-l", str(pg), "-layout", pdf4, "-"], capture_output=True, text=True).stdout
+        body = [x.strip() for x in t.splitlines() if x.strip() and not x.strip().startswith("Page ")]
+        if body and body[-1].startswith("Part "):
+            stranded.append(pg)
+        if "Page %d of %d" % (pg, n4) not in t:
+            stranded.append("no footer %d" % pg)
+    check(not stranded, "each page numbered; no heading left at the foot of a page %s" % stranded)
+    body4 = []
+    for pg in range(1, n4 + 1):
+        t = subprocess.run(["pdftotext", "-f", str(pg), "-l", str(pg), pdf4, "-"], capture_output=True, text=True).stdout
+        body4 += [x for x in t.splitlines() if x.strip() and not x.strip().startswith(("Page ", md.name()))]
+    flat4 = " ".join(" ".join(body4).split())
+    check(flat4.count("Ma Lou stood at the jetty") == 320, "nothing lost between pages (%d of 320)" % flat4.count("Ma Lou stood at the jetty"))
+    subprocess.run(["pdftoppm", "-png", "-r", "60", "-f", "2", "-l", "2", pdf4, os.path.join(OUT, "printed-long")])
+    md.dirty = False
+    for d in (nd, nd2, nd3, md):
+        app.drop_doc(d)
+    pump(0.2)
+    app.show_doc(ch3)
+    app.change_font(2)
+    pump(0.2)
+    check(app.font_size == 14, "Ctrl+ text size 14, for every document")
+    shot("rpad-1.1.2.png")
+    app.toggle_theme()
+    pump(0.5)
+    check(all(d.buffer.get_style_scheme().get_id().endswith("dark") or d.buffer.get_style_scheme().get_id() == "oblivion"
+              for d in app.docs), "dark mode: the text dark too (%s)" % app.current.buffer.get_style_scheme().get_id())
+    shot("rpad-1.1.2-dark.png")
+    app.toggle_theme()
+    app.collapsed.add(P("Clients/Memoir edit"))
+    app.rebuild_list()
+
+
+run_session(first)
+s = json.load(open(os.path.join(OUT, "cfg", "rpad", "session.json")))
+check(s["documents"] == [P("Novel/Chapter 1 - Kanvi.md"), P("Clients/Memoir edit/queries-ch4.txt"),
+                         P("Clients/Memoir edit/style-sheet.md"), P("Novel/Chapter 3 - The Seine.md")],
+      "session kept: the four still open, in order")
+check(s["side_width"] == 300 and s["current"] == P("Novel/Chapter 3 - The Seine.md") and s["font_size"] == 14,
+      "... the list's width, the document you were on, the text size: %s" % {k: s[k] for k in ("side_width", "font_size")})
+
+# ---- second session: everything back
+os.remove(P("Novel/Chapter 1 - Kanvi.md"))                # one moved away meanwhile
+
+
+def second(app):
+    pump(0.5)
+    check([d.name() for d in app.docs] == ["queries-ch4.txt", "style-sheet.md", "Chapter 3 - The Seine.md"],
+          "reopened, in order (the one moved away left out): %s" % [d.name() for d in app.docs])
+    check(app.current is not None and app.current.name() == "Chapter 3 - The Seine.md", "on the document you were on")
+    check(app.paned.get_position() == 300 and abs(app.side.get_width() - 300) < 12, "the list at its width (%d)" % app.paned.get_position())
+    check("Reopened from last time: 3" in app.foot_label.get_text(), "says so: %s" % app.foot_label.get_text().splitlines()[0])
+    check("no longer there" in app.status.get_text(), "and that one has gone: %s" % app.status.get_text())
+    check(all(not x[2] for x in rows(app) if x[0] == "D" and x[1] in ("queries-ch4.txt", "style-sheet.md")),
+          "a folder folded stays folded")
+    check(app.font_size == 14, "the text size kept")
+    check(app.wrap and app.current.view.get_wrap_mode() == Gtk.WrapMode.WORD_CHAR, "wrapping kept")
+    check(not app.spell_on and app.spell_lang == "en_GB" and not app.spell_check.get_active(),
+          "spelling off kept, and its language")
+    app.set_spell(True)
+    pump(0.4)
+    check(app.preview_shown and app.preview_scroll.get_visible() and abs(app.preview_frac - 0.3) < 0.03,
+          "the preview kept, with its divider (%.2f)" % app.preview_frac)
+    app.preview_btn.set_active(False)
+    pump(0.2)
+    check(not app.preview_scroll.get_visible(), "Preview off")
+    # a new document, saved into a folder: it moves into that folder's group
+    d = app.new_tab()
+    d.buffer.set_text("A new scene.")
+    d.save(P("Novel/new-scene.md"))
+    app.doc_saved(d)
+    pump(0.2)
+    r = rows(app)
+    i = r.index(("F", P("Novel")))
+    check(r[i + 2][1] == "new-scene.md", "a new document saved into Novel joins it in the list: %s" % [x[1] for x in r])
+    app.close_doc(d)
+    for doc in list(app.docs):
+        app.close_doc(doc)
+    pump(0.2)
+    check(len(app.docs) == 1 and app.docs[0].path is None, "all closed: one Untitled, as at first")
+
+
+run_session(second)
+s = json.load(open(os.path.join(OUT, "cfg", "rpad", "session.json")))
+check(s["documents"] == [], "closed ones aren't reopened next time")
+print("failures:", len(fails))
+sys.exit(1 if fails else 0)

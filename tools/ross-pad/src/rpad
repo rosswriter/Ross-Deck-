@@ -1,0 +1,1677 @@
+#!/usr/bin/python3
+"""Ross Pad (run as rpad): a lightweight Markdown and text editor. 1.1.0: the open documents as a tree down the left (grouped by folder),
+beside the text, with a divider to drag (or Ctrl+[ and Ctrl+]) to resize the list, and a session that reopens
+your documents until you close them."""
+import gi, json, os, sys
+gi.require_version("Gtk", "4.0")
+gi.require_version("GtkSource", "5")
+from gi.repository import Gtk, Gio, Gdk, GtkSource, GLib, Pango
+try:                                    # 1.1.5: spelling, through libspelling (Enchant and Hunspell, as Ross Writer)
+    gi.require_version("Spelling", "1")
+    from gi.repository import Spelling
+except (ValueError, ImportError):
+    Spelling = None
+import glob
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import PangoCairo
+from xml.sax.saxutils import escape as _esc
+
+APP_ID = "io.github.rpad.Editor"
+VERSION = "1.2.1"
+APP_NAME = "Ross Pad"          # 1.2.0: renamed; the command is still rpad, settings still in ~/.config/rpad
+SIDE_MIN, SIDE_DEFAULT, SIDE_STEP = 60, 260, 30      # 1.1.1: the list narrows to 60
+
+
+def config_dir():
+    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "rpad")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def session_path():
+    return os.path.join(config_dir(), "session.json")
+
+
+def tilde(path):
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
+
+
+class Document:
+    count = 0
+
+    def __init__(self, path=None):
+        Document.count += 1
+        self.serial = Document.count        # for new, unsaved documents ("Untitled 2")
+        self.path = path
+        self.buffer = GtkSource.Buffer()
+        self.buffer.set_highlight_syntax(True)
+        self.buffer.set_highlight_matching_brackets(True)
+        self.view = GtkSource.View.new_with_buffer(self.buffer)
+        self.view.set_show_line_numbers(True)
+        self.view.set_show_line_marks(True)
+        self.view.set_auto_indent(True)
+        self.view.set_indent_width(4)
+        self.view.set_tab_width(4)
+        self.view.set_insert_spaces_instead_of_tabs(True)
+        self.view.set_monospace(True)
+        self.view.set_wrap_mode(Gtk.WrapMode.NONE)
+        self.view.add_css_class("rpad-text")
+        self.scroller = Gtk.ScrolledWindow()
+        self.scroller.set_child(self.view)
+        self.scroller.set_hexpand(True)
+        self.scroller.set_vexpand(True)
+        self.dirty = False
+        self.window = None
+        self._loading = False
+        if path:
+            self.load(path)
+        self.buffer.connect("changed", self.changed)
+
+    def name(self):
+        return os.path.basename(self.path) if self.path else ("Untitled" if self.serial == 1 else "Untitled %d" % self.serial)
+
+    def changed(self, *_):
+        if self._loading:
+            return
+        was = self.dirty
+        self.dirty = True
+        if self.window is not None and not was:
+            self.window.doc_changed(self)
+
+    def load(self, path):
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        self._loading = True
+        self.buffer.begin_irreversible_action()
+        self.buffer.set_text(text)
+        self.buffer.end_irreversible_action()
+        self._loading = False
+        self.buffer.place_cursor(self.buffer.get_start_iter())
+        self.path = path
+        self.dirty = False
+        self.set_language()
+
+    def set_language(self):
+        if not self.path:
+            self.buffer.set_language(None)
+            return
+        manager = GtkSource.LanguageManager.get_default()
+        self.buffer.set_language(manager.guess_language(self.path, None))
+
+    def save(self, path=None):
+        target = path or self.path
+        if not target:
+            return False
+        start, end = self.buffer.get_bounds()
+        with open(target, "w", encoding="utf-8", newline="") as f:
+            f.write(self.buffer.get_text(start, end, True))
+        self.path = target
+        self.dirty = False
+        self.set_language()
+        return True
+
+
+def dictionaries():
+    """The spelling languages installed (Hunspell dictionaries), e.g. ["en_GB", "en_US"]."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    found = set()
+    for d in (os.path.join(data, "hunspell"), "/usr/share/hunspell", "/usr/share/myspell", "/usr/share/myspell/dicts"):
+        for dic in glob.glob(os.path.join(d, "*.dic")):
+            code = os.path.basename(dic)[:-4]
+            if os.path.exists(dic[:-4] + ".aff") and not code.startswith("hyph"):
+                found.add(code)
+    return sorted(found)
+
+
+LANG_NAMES = {"en_GB": "English (UK)", "en_US": "English (US)", "en_AU": "English (Australia)",
+              "en_CA": "English (Canada)", "en_ZA": "English (South Africa)", "fr_FR": "French", "es_ES": "Spanish",
+              "de_DE": "German", "pt_PT": "Portuguese", "pt_BR": "Portuguese (Brazil)", "it_IT": "Italian",
+              "nl_NL": "Dutch"}
+
+
+def libreoffice_words():
+    """Words in LibreOffice's own word lists, known here too (as in Ross Writer and Ross Note)."""
+    words = set()
+    for path in glob.glob(os.path.expanduser("~/.config/libreoffice/*/user/wordbook/*.dic")):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                body = f.read().split("---", 1)
+            for line in (body[1] if len(body) > 1 else "").splitlines():
+                w = line.strip().split("/")[0].strip()
+                if w:
+                    words.add(w)
+        except OSError:
+            pass
+    return words
+
+
+class MdPreview(Gtk.TextView):
+    """1.1.4: the Markdown, shown: headings, bold, italic, underline (<u>), strike-through, code, lists, quotes,
+    links and rules. Read-only; it follows the document as you type."""
+    import re as _re
+    # bold may hold italic and italic bold ("**Ma *Lou***", "*a **b** c*")
+    INLINE = _re.compile(r"(\*\*(?:[^*\n]|\*[^*\n]+?\*)+?\*\*(?!\*[^*])|__[^_\n]+?__|<u>.+?</u>|~~[^~\n]+?~~|"
+                         r"`[^`\n]+?`|\*(?=[^*\s])(?:\*\*[^*\n]+?\*\*|[^*\n])+?\*(?!\*)|(?<![\w])_[^_\s][^_\n]*?_(?![\w])|"
+                         r"\[[^\]\n]+\]\([^)\n]+\))")
+
+    def __init__(self):
+        super().__init__()
+        self.set_editable(False)
+        self.set_cursor_visible(False)
+        self.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.set_left_margin(18)
+        self.set_right_margin(18)
+        self.set_top_margin(14)
+        self.set_bottom_margin(14)
+        self.set_pixels_below_lines(2)
+        self._target = None
+        self.make_tags(self.get_buffer())
+
+    def make_tags(self, b):
+        """The styles the Markdown is drawn with, in a buffer (the preview's own, or one to print)."""
+        t = b.create_tag
+        t("h1", weight=Pango.Weight.BOLD, scale=1.75, pixels_above_lines=10, pixels_below_lines=6)
+        t("h2", weight=Pango.Weight.BOLD, scale=1.45, pixels_above_lines=10, pixels_below_lines=4)
+        t("h3", weight=Pango.Weight.BOLD, scale=1.2, pixels_above_lines=8, pixels_below_lines=3)
+        t("h4", weight=Pango.Weight.BOLD, scale=1.05, pixels_above_lines=6)
+        t("bold", weight=Pango.Weight.BOLD)
+        t("italic", style=Pango.Style.ITALIC)
+        t("underline", underline=Pango.Underline.SINGLE)
+        t("strike", strikethrough=True)
+        t("code", family="monospace", background_rgba=self._rgba(0.5, 0.5, 0.5, 0.16))
+        t("pre", family="monospace", left_margin=30, paragraph_background_rgba=self._rgba(0.5, 0.5, 0.5, 0.12))
+        t("quote", left_margin=34, style=Pango.Style.ITALIC, foreground_rgba=self._rgba(0.45, 0.45, 0.45, 1))
+        t("link", underline=Pango.Underline.SINGLE, foreground="#3584e4")
+        t("list", left_margin=36, indent=-16)
+        t("rule", foreground_rgba=self._rgba(0.5, 0.5, 0.5, 0.7), justification=Gtk.Justification.CENTER)
+        t("para", pixels_below_lines=8)
+
+    @staticmethod
+    def _rgba(r, g, b_, a):
+        c = Gdk.RGBA()
+        c.red, c.green, c.blue, c.alpha = r, g, b_, a
+        return c
+
+    def buf(self):
+        return self._target if self._target is not None else self.get_buffer()
+
+    def render_into(self, buffer, text):
+        """The Markdown, drawn into another buffer (to print it, 1.1.6)."""
+        self.make_tags(buffer)
+        self._target = buffer
+        try:
+            self.show_markdown(text)
+        finally:
+            self._target = None
+
+    def show_markdown(self, text):
+        b = self.buf()
+        b.set_text("")
+        lines = text.split("\n")
+        i, para = 0, []
+
+        def flush():
+            if para:
+                self._inline(" ".join(x.strip() for x in para), ["para"])
+                b.insert(b.get_end_iter(), "\n")
+                para.clear()
+        while i < len(lines):
+            line = lines[i]
+            st = line.strip()
+            if st.startswith("```"):
+                flush()
+                i += 1
+                code = []
+                while i < len(lines) and not lines[i].strip().startswith("```"):
+                    code.append(lines[i])
+                    i += 1
+                b.insert_with_tags_by_name(b.get_end_iter(), "\n".join(code) + "\n", "pre")
+                b.insert(b.get_end_iter(), "\n")
+            elif not st:
+                flush()
+            elif self._re.match(r"^#{1,6}\s", st):
+                flush()
+                level = len(st) - len(st.lstrip("#"))
+                self._inline(st[level:].strip().rstrip("#").strip(), ["h%d" % min(level, 4)])
+                b.insert(b.get_end_iter(), "\n")
+            elif self._re.match(r"^(-{3,}|\*{3,}|_{3,})$", st.replace(" ", "")):
+                flush()
+                b.insert_with_tags_by_name(b.get_end_iter(), "\u2014\u2014\u2014\u2014\u2014\u2014\n", "rule")
+            elif st.startswith(">"):
+                flush()
+                self._inline(st.lstrip(">").strip(), ["quote"])
+                b.insert(b.get_end_iter(), "\n")
+            elif self._re.match(r"^([-*+]|\d+[.)])\s", st):
+                flush()
+                m = self._re.match(r"^([-*+]|\d+[.)])\s+(.*)$", st)
+                mark = "\u2022" if m.group(1) in "-*+" else m.group(1)
+                depth = (len(line) - len(line.lstrip(" "))) // 2
+                tag = b.create_tag(None, left_margin=36 + 22 * depth, indent=-16) if depth else None
+                start = b.get_end_iter().get_offset()
+                b.insert(b.get_end_iter(), mark + "  ")
+                self._inline(m.group(2), ["list"])
+                b.insert(b.get_end_iter(), "\n")
+                b.apply_tag_by_name("list", b.get_iter_at_offset(start), b.get_end_iter())
+                if tag is not None:
+                    b.apply_tag(tag, b.get_iter_at_offset(start), b.get_end_iter())
+            else:
+                para.append(line)
+            i += 1
+        flush()
+
+    def _inline(self, text, tags):
+        b = self.buf()
+        pos = 0
+        for m in self.INLINE.finditer(text):
+            if m.start() > pos:
+                b.insert_with_tags_by_name(b.get_end_iter(), text[pos:m.start()], *tags)
+            tok = m.group(0)
+            if tok.startswith(("**", "__")):
+                inner, extra = tok[2:-2], ["bold"]
+            elif tok.startswith("<u>"):
+                inner, extra = tok[3:-4], ["underline"]
+            elif tok.startswith("~~"):
+                inner, extra = tok[2:-2], ["strike"]
+            elif tok.startswith("`"):
+                inner, extra = tok[1:-1], ["code"]
+            elif tok.startswith("["):
+                inner, extra = tok[1:tok.index("]")], ["link"]
+            else:
+                inner, extra = tok[1:-1], ["italic"]
+            if extra[0] in ("code", "link"):
+                b.insert_with_tags_by_name(b.get_end_iter(), inner, *(tags + extra))
+            else:
+                self._inline(inner, tags + extra)        # bold within italic and so on
+            pos = m.end()
+        if pos < len(text):
+            b.insert_with_tags_by_name(b.get_end_iter(), text[pos:], *tags)
+
+
+class MdPrinter:
+    """Formatted Markdown on paper, as the preview shows it (1.2.1): the preview's own font, its heading sizes
+    (1.75, 1.45, 1.2, 1.05 times the text), its spacing, bullets, grey italic quotes, code on grey, blue links,
+    rules. Laid out here with Pango (GTK's print helper ignores sizes, indents and spacing). The name at the top
+    of each page and "Page 2 of 5" at the bottom; a heading is never left alone at the foot of a page."""
+    SCALES = {"h1": 1.75, "h2": 1.45, "h3": 1.2, "h4": 1.05}
+    PX = 0.75                       # the preview's spacing is in screen pixels (96 to the inch); on paper, points
+
+    def __init__(self, text, title, font=None):
+        self.text, self.title = text, title
+        self.family = (font.get_family() if font is not None and font.get_family() else "Sans")
+        size = font.get_size() / Pango.SCALE if font is not None and font.get_size() else 0
+        if font is not None and font.get_size_is_absolute():
+            size *= 0.75
+        self.base = size if 7 <= size <= 20 else 11
+        self.pages = []
+
+    @staticmethod
+    def inline(text):
+        """Markdown's inline marks as Pango markup, styled as in the preview."""
+        out, pos = [], 0
+        for m in MdPreview.INLINE.finditer(text):
+            out.append(_esc(text[pos:m.start()]))
+            tok = m.group(0)
+            if tok.startswith(("**", "__")):
+                out.append("<b>%s</b>" % MdPrinter.inline(tok[2:-2]))
+            elif tok.startswith("<u>"):
+                out.append("<u>%s</u>" % MdPrinter.inline(tok[3:-4]))
+            elif tok.startswith("~~"):
+                out.append("<s>%s</s>" % MdPrinter.inline(tok[2:-2]))
+            elif tok.startswith("`"):
+                out.append('<span font_family="monospace" background="#e8e8e8">%s</span>' % _esc(tok[1:-1]))
+            elif tok.startswith("["):
+                out.append('<span foreground="#3584e4" underline="single">%s</span>' % _esc(tok[1:tok.index("]")]))
+            else:
+                out.append("<i>%s</i>" % MdPrinter.inline(tok[1:-1]))
+            pos = m.end()
+        out.append(_esc(text[pos:]))
+        return "".join(out)
+
+    def blocks(self):
+        """[(kind, markup, indent in points, extra)], read as the preview reads them."""
+        import re
+        out, para = [], []
+
+        def flush():
+            if para:
+                out.append(("p", self.inline(" ".join(x.strip() for x in para)), 0, None))
+                para.clear()
+        lines = self.text.split("\n")
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            st = line.strip()
+            if st.startswith("```"):
+                flush()
+                i += 1
+                code = []
+                while i < len(lines) and not lines[i].strip().startswith("```"):
+                    code.append(lines[i])
+                    i += 1
+                out.append(("pre", _esc("\n".join(code)), 30 * self.PX, None))
+            elif not st:
+                flush()
+            elif re.match(r"^#{1,6}\s", st):
+                flush()
+                level = len(st) - len(st.lstrip("#"))
+                out.append(("h%d" % min(level, 4), self.inline(st[level:].strip().rstrip("#").strip()), 0, None))
+            elif re.match(r"^(-{3,}|\*{3,}|_{3,})$", st.replace(" ", "")):
+                flush()
+                out.append(("rule", "\u2014" * 6, 0, None))
+            elif st.startswith(">"):
+                flush()
+                out.append(("quote", '<span foreground="#737373"><i>%s</i></span>' % self.inline(st.lstrip(">").strip()),
+                            34 * self.PX, None))
+            elif re.match(r"^([-*+]|\d+[.)])\s", st):
+                flush()
+                m = re.match(r"^([-*+]|\d+[.)])\s+(.*)$", st)
+                depth = (len(line) - len(line.lstrip(" "))) // 2
+                mark = "\u2022" if m.group(1) in "-*+" else m.group(1)
+                out.append(("li", self.inline(m.group(2)), (36 + 22 * depth) * self.PX, mark))
+            else:
+                para.append(line)
+            i += 1
+        flush()
+        return out
+
+    def paginate(self, ctx):
+        W, H = ctx.get_width(), ctx.get_height()
+        self.margin = 0.07 * W
+        self.top, self.bottom = 30, H - 28
+        width = W - 2 * self.margin
+        px = self.PX
+        # the preview's spacing: (above, below) in its pixels, plus 2 below every line
+        space = {"h1": (10, 6), "h2": (10, 4), "h3": (8, 3), "h4": (6, 0), "p": (0, 8), "li": (0, 0),
+                 "pre": (0, 8), "quote": (0, 4), "rule": (4, 4)}
+        items, first = [], True
+        for kind, markup, indent, extra in self.blocks():
+            above, below = space.get(kind, (0, 4))
+            above = 0 if first else above * px
+            below = below * px
+            lay = ctx.create_pango_layout()
+            fam = "Monospace" if kind == "pre" else self.family
+            fd = Pango.FontDescription()
+            fd.set_family(fam)
+            fd.set_size(int(self.base * self.SCALES.get(kind, 1.0) * Pango.SCALE))
+            if kind.startswith("h"):
+                fd.set_weight(Pango.Weight.BOLD)
+            lay.set_font_description(fd)
+            lay.set_width(int((width - indent) * Pango.SCALE))
+            lay.set_wrap(Pango.WrapMode.WORD_CHAR)
+            if kind == "rule":
+                lay.set_alignment(Pango.Alignment.CENTER)
+                lay.set_markup('<span foreground="#9a9a9a">%s</span>' % markup, -1)
+            else:
+                lay.set_markup(markup, -1)
+            it = lay.get_iter()
+            lines = []
+            while True:
+                _ink, logical = it.get_line_extents()
+                lines.append((it.get_line_readonly(), logical.height / Pango.SCALE + 2 * px,
+                              (it.get_baseline() - logical.y) / Pango.SCALE, logical.x / Pango.SCALE))
+                if not it.next_line():
+                    break
+            mark = None
+            if kind == "li":
+                mark = ctx.create_pango_layout()
+                mark.set_font_description(fd)
+                mark.set_text(extra, -1)
+            for n, (line, h, base, lx) in enumerate(lines):
+                items.append({"kind": kind, "line": line, "layout": lay, "base": base, "x": self.margin + indent + lx,
+                              "mark": mark if n == 0 else None, "h": h, "before": above if n == 0 else 0,
+                              "after": below if n == len(lines) - 1 else 0, "head": kind.startswith("h"),
+                              "width": width - indent})
+            first = False
+        # onto pages, line by line; a heading goes over with the line after it
+        pages, page, y = [], [], self.top
+        for k, item in enumerate(items):
+            need = item["before"] + item["h"]
+            if item["head"] and k + 1 < len(items):
+                need += items[k + 1]["h"]
+            if page and y + need > self.bottom:
+                pages.append(page)
+                page, y = [], self.top
+                item = dict(item, before=0)
+            y += item["before"]
+            page.append((item, y))
+            y += item["h"] + item["after"]
+        if page or not pages:
+            pages.append(page)
+        self.pages = pages
+        return len(pages)
+
+    def draw(self, ctx, n):
+        cr = ctx.get_cairo_context()
+        W = ctx.get_width()
+        for item, y in self.pages[n]:
+            if item["kind"] == "pre":                      # code blocks on grey, as in the preview
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.12)
+                cr.rectangle(self.margin + 30 * self.PX - 6, y, item["width"] + 6, item["h"])
+                cr.fill()
+            cr.set_source_rgb(0, 0, 0)
+            if item["mark"] is not None:
+                cr.move_to(item["x"] - 16 * self.PX, y + item["base"])
+                PangoCairo.show_layout_line(cr, item["mark"].get_line_readonly(0))
+            cr.move_to(item["x"], y + item["base"])
+            PangoCairo.show_layout_line(cr, item["line"])
+        small = Pango.FontDescription()
+        small.set_family(self.family)
+        small.set_size(int(8 * Pango.SCALE))
+        for text, ypos, centre in ((self.title, 8, False),
+                                   ("Page %d of %d" % (n + 1, len(self.pages)), ctx.get_height() - 14, True)):
+            lay = ctx.create_pango_layout()
+            lay.set_font_description(small)
+            lay.set_text(text, -1)
+            cr.set_source_rgb(0.4, 0.4, 0.4)
+            w_ = lay.get_pixel_extents()[1].width
+            cr.move_to((W - w_) / 2 if centre else self.margin, ypos)
+            PangoCairo.show_layout(cr, lay)
+
+
+CSS = b"""
+.rpad-side { background: alpha(@window_fg_color, 0.035); }
+.rpad-sidehead { font-size: 0.8em; font-weight: bold; letter-spacing: 1px; opacity: 0.6; }
+.rpad-sidefoot { font-size: 0.85em; opacity: 0.6; }
+.rpad-folder { font-weight: bold; }
+.rpad-where { font-size: 0.85em; opacity: 0.55; }
+.rpad-dot { color: #e66100; }
+row:selected .rpad-dot { color: white; }
+.rpad-close { min-width: 20px; min-height: 20px; padding: 0; opacity: 0.45; }
+.rpad-close:hover { opacity: 1; }
+.rpad-subtitle { font-size: 0.85em; opacity: 0.6; }
+paned.rpad-split > separator, paned.rpad-split > separator.wide {
+  min-width: 8px; background-color: shade(@window_bg_color, 0.84); background-image: none;
+  border-left: 1px solid shade(@window_bg_color, 0.70); border-right: 1px solid shade(@window_bg_color, 0.70); }
+paned.rpad-split > separator:hover, paned.rpad-split > separator.wide:hover {
+  background-color: alpha(#3584e4, 0.55); }
+.rpad-side row:selected { background-color: #3584e4; color: #ffffff; }
+.rpad-side row:selected .rpad-close { color: #ffffff; opacity: 0.85; }
+"""
+
+
+class RPad(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        self.window = None
+        self.dark = False
+        self.wrap = True                # 1.1.2: lines fold at the window's edge (Alt+Z or the Wrap button)
+        self.save_type = "md"           # 1.1.3: new documents save as Markdown unless you choose plain text
+        self.preview_shown = False      # 1.1.4: the Markdown shown beside the text (Ctrl+Shift+P)
+        self.spell_on = True            # 1.1.5: spelling (F7)
+        self.print_formatted = True     # 1.1.6: Markdown prints formatted unless chosen otherwise
+        self.spell_lang = None
+        self.checker = None
+        self.preview_frac = 0.5         # where the text|preview divider sits, as a share of the width
+        self._preview_pending = False
+        self.docs = []                  # in the order opened
+        self.current = None
+        self.collapsed = set()          # folders folded away in the list
+        self.font_size = 12
+        self.reopened = 0
+        self.side_width = SIDE_DEFAULT
+        self.side_shown = True
+        self._rows = {}                 # doc -> its row in the list
+        self._save_pending = False
+
+    # ---------------------------------------------------------------- start
+    def do_activate(self):
+        if not self.window:
+            self.window = Gtk.ApplicationWindow(application=self)
+            self.window.set_title(APP_NAME)
+            self.load_session_settings()
+            self.build_ui()
+            self.restore_documents()
+            if self.preview_shown:
+                self.set_preview(True)
+        self.window.present()
+        if not self.docs:
+            self.new_tab()
+
+    def do_open(self, files, n_files, hint):
+        self.do_activate()
+        for file in files:
+            self.open_path(file.get_path())
+
+    # ---------------------------------------------------------------- the window
+    def build_ui(self):
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.font_provider = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.font_provider,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.apply_font()
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.window.set_child(root)
+
+        header = Gtk.HeaderBar()
+        self.window.set_titlebar(header)
+        new_btn = Gtk.Button(label="New")
+        new_btn.connect("clicked", lambda *_: self.new_tab())
+        header.pack_start(new_btn)
+        open_btn = Gtk.Button(label="Open")
+        open_btn.connect("clicked", lambda *_: self.open_dialog())
+        header.pack_start(open_btn)
+        save_btn = Gtk.Button(label="Save")
+        save_btn.connect("clicked", lambda *_: self.save_current())
+        header.pack_start(save_btn)
+        tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        tbox.set_valign(Gtk.Align.CENTER)
+        self.title_label = Gtk.Label(label=APP_NAME)
+        self.title_label.add_css_class("title")
+        self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.title_label.set_width_chars(4)
+        self.subtitle_label = Gtk.Label(label="")
+        self.subtitle_label.add_css_class("rpad-subtitle")
+        self.subtitle_label.set_ellipsize(Pango.EllipsizeMode.START)
+        self.subtitle_label.set_width_chars(4)
+        tbox.append(self.title_label)
+        tbox.append(self.subtitle_label)
+        header.set_title_widget(tbox)
+        self.preview_btn = Gtk.ToggleButton()
+        self.preview_btn.set_icon_name("view-dual-symbolic")     # an icon: a label here held the window wide
+        self.preview_btn.set_tooltip_text("The Markdown shown beside the text (Ctrl+Shift+P)")
+        self.preview_btn.connect("toggled", lambda b: self.set_preview(b.get_active()))
+        header.pack_end(self.preview_btn)
+
+        self.search_entry = Gtk.SearchEntry()
+        self.search_entry.set_placeholder_text("Find…")
+        self.search_entry.set_width_chars(6)            # 1.1.1: narrow when it must, wider when there's room
+        self.search_entry.set_max_width_chars(18)
+        self.search_entry.connect("search-changed", self.find_text)
+        # (1.1.1: Find sits at the bottom beside Replace: in the top bar it held the window wide, as GTK keeps
+        # the title centred by giving both sides the wider side's width)
+
+        # the list of open documents | the text, with a divider between to drag
+        self.side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.side.add_css_class("rpad-side")
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        head.set_margin_start(12); head.set_margin_end(10); head.set_margin_top(10); head.set_margin_bottom(4)
+        hl = Gtk.Label(label="OPEN DOCUMENTS")
+        hl.add_css_class("rpad-sidehead")
+        hl.set_ellipsize(Pango.EllipsizeMode.END)
+        hl.set_xalign(0)
+        hl.set_hexpand(True)
+        head.append(hl)
+        self.count_label = Gtk.Label(label="")
+        self.count_label.add_css_class("rpad-sidehead")
+        head.append(self.count_label)
+        self.side.append(head)
+        self.listbox = Gtk.ListBox()
+        self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.add_css_class("navigation-sidebar")
+        self.listbox.connect("row-activated", self.on_row_activated)
+        side_scroll = Gtk.ScrolledWindow()
+        # EXTERNAL: the list can be narrower than its rows (they're cut off at the right, not holding it wide)
+        side_scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
+        side_scroll.set_child(self.listbox)
+        side_scroll.set_vexpand(True)
+        self.side.append(side_scroll)
+        self.foot_label = Gtk.Label(label="")
+        self.foot_label.add_css_class("rpad-sidefoot")
+        self.foot_label.set_xalign(0)
+        self.foot_label.set_wrap(True)
+        self.foot_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.foot_label.set_margin_start(12); self.foot_label.set_margin_end(10)
+        self.foot_label.set_margin_top(6); self.foot_label.set_margin_bottom(8)
+        self.side.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self.side.append(self.foot_label)
+        self.side.set_size_request(SIDE_MIN, -1)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_hexpand(True)
+        self.stack.set_vexpand(True)
+
+        self.paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.paned.add_css_class("rpad-split")
+        self.paned.set_wide_handle(True)               # a divider wide enough to take hold of
+        self.paned.set_start_child(self.side)
+        # the text | the preview, with its own divider (1.1.4)
+        self.preview = MdPreview()
+        self.preview_scroll = Gtk.ScrolledWindow()
+        self.preview_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.preview_scroll.set_child(self.preview)
+        self.preview_scroll.set_size_request(60, -1)
+        self.stack.set_size_request(50, -1)
+        self.vsplit = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.vsplit.add_css_class("rpad-split")
+        self.vsplit.set_wide_handle(True)
+        self.vsplit.set_start_child(self.stack)
+        self.vsplit.set_end_child(self.preview_scroll)
+        self.vsplit.set_shrink_start_child(False)
+        self.vsplit.set_shrink_end_child(False)
+        self.vsplit.connect("notify::position", self.on_preview_divider)
+        self.preview_scroll.set_visible(False)
+        self.paned.set_end_child(self.vsplit)
+        self.paned.set_resize_start_child(False)       # the window growing widens the text, not the list
+        self.paned.set_shrink_start_child(False)
+        self.paned.set_shrink_end_child(False)
+        self.paned.set_position(self.side_width)
+        self.paned.connect("notify::position", self.on_divider_moved)
+        self.paned.set_vexpand(True)
+        root.append(self.paned)
+        self.side.set_visible(self.side_shown)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bar.set_margin_start(10); bar.set_margin_end(10)
+        bar.set_margin_top(5); bar.set_margin_bottom(5)
+        self.status = Gtk.Label(label="Ready")
+        self.status.set_xalign(0)
+        self.status.set_hexpand(True)
+        self.status.set_ellipsize(Pango.EllipsizeMode.END)      # 1.1.1: shortens with "…" in a narrow window
+        bar.append(self.status)
+        bar.append(self.search_entry)
+        replace_btn = Gtk.Button(label="Replace…")
+        replace_btn.connect("clicked", self.replace_dialog)
+        bar.append(replace_btn)
+        bar.append(self.make_spell_button())
+        print_btn = Gtk.Button()
+        print_btn.set_icon_name("document-print-symbolic")
+        print_btn.set_tooltip_text("Print (Ctrl+P); Print to File in the dialog makes a PDF")
+        print_btn.connect("clicked", lambda *_: self.print_doc())
+        bar.append(print_btn)
+        self.wrap_btn = Gtk.ToggleButton(label="Wrap")
+        self.wrap_btn.set_tooltip_text("Wrap long lines at the window's edge (Alt+Z)")
+        self.wrap_btn.set_active(self.wrap)
+        self.wrap_btn.connect("toggled", lambda b: self.set_wrap(b.get_active()))
+        bar.append(self.wrap_btn)
+        theme_btn = Gtk.Button()
+        theme_btn.set_icon_name("weather-clear-night-symbolic")
+        theme_btn.set_tooltip_text("Dark mode on or off")
+        theme_btn.connect("clicked", self.toggle_theme)
+        bar.append(theme_btn)
+        root.append(bar)
+
+        self.window.connect("close-request", self.on_close)
+
+        # Keyboard shortcuts
+        controller = Gtk.ShortcutController()
+        controller.set_scope(Gtk.ShortcutScope.GLOBAL)
+        self.window.add_controller(controller)
+        self.add_shortcut(controller, "<Control>n", lambda: self.new_tab())
+        self.add_shortcut(controller, "<Control>o", lambda: self.open_dialog())
+        self.add_shortcut(controller, "<Control>s", lambda: self.save_current())
+        self.add_shortcut(controller, "<Control><Shift>s", lambda: self.save_as_dialog())
+        self.add_shortcut(controller, "<Control>w", lambda: self.close_current())
+        self.add_shortcut(controller, "<Alt>z", lambda: self.wrap_btn.set_active(not self.wrap))
+        self.add_shortcut(controller, "<Control><Shift>p", lambda: self.preview_btn.set_active(not self.preview_shown))
+        self.add_shortcut(controller, "F7", lambda: self.set_spell(not self.spell_on))
+        self.add_shortcut(controller, "<Control>p", lambda: self.print_doc())
+        self.add_shortcut(controller, "<Control>b", lambda: self.wrap_marks("**", "**"))
+        self.add_shortcut(controller, "<Control>i", lambda: self.wrap_marks("*", "*"))
+        self.add_shortcut(controller, "<Control>u", lambda: self.wrap_marks("<u>", "</u>"))
+        self.add_shortcut(controller, "<Control>1", lambda: self.heading(1))
+        self.add_shortcut(controller, "<Control>2", lambda: self.heading(2))
+        self.add_shortcut(controller, "<Control>3", lambda: self.heading(3))
+        self.add_shortcut(controller, "<Control>0", lambda: self.heading(0))
+        self.add_shortcut(controller, "<Control>f", lambda: self.search_entry.grab_focus())
+        self.add_shortcut(controller, "<Control>plus", lambda: self.change_font(1))
+        self.add_shortcut(controller, "<Control>equal", lambda: self.change_font(1))
+        self.add_shortcut(controller, "<Control>minus", lambda: self.change_font(-1))
+        self.add_shortcut(controller, "<Control>bracketright", lambda: self.resize_side(SIDE_STEP))
+        self.add_shortcut(controller, "<Control>bracketleft", lambda: self.resize_side(-SIDE_STEP))
+        self.add_shortcut(controller, "F9", lambda: self.toggle_side())
+        self.add_shortcut(controller, "<Control>Page_Down", lambda: self.step_doc(1))
+        self.add_shortcut(controller, "<Control>Page_Up", lambda: self.step_doc(-1))
+        self.add_shortcut(controller, "<Control>Tab", lambda: self.step_doc(1))
+        self.add_shortcut(controller, "<Control><Shift>ISO_Left_Tab", lambda: self.step_doc(-1))
+
+    def add_shortcut(self, controller, trigger, callback):
+        shortcut = Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string(trigger),
+                                    Gtk.CallbackAction.new(lambda *_: (callback(), True)[1]))
+        controller.add_shortcut(shortcut)
+
+    # ---------------------------------------------------------------- resizing the list
+    def fit_side(self):
+        """In a narrow list, the folders' locations give way to the names."""
+        wide = self.paned.get_position() >= 230
+        for wl in getattr(self, "_wheres", []):
+            wl.set_visible(wide)
+
+    def on_divider_moved(self, *_):
+        self.fit_side()
+        if self.side_shown and self.paned.get_position() >= SIDE_MIN:
+            self.side_width = self.paned.get_position()
+            self.save_session_soon()
+
+    def resize_side(self, step):
+        """Ctrl+] wider, Ctrl+[ narrower (a list hidden with F9 comes back first)."""
+        if not self.side_shown:
+            self.toggle_side()
+            return
+        w = self.paned.get_width() or self.window.get_width()
+        top = max(SIDE_MIN, w - 300)
+        self.side_width = max(SIDE_MIN, min(top, self.paned.get_position() + step))
+        self.paned.set_position(self.side_width)
+        self.status.set_text("List width: %d" % self.side_width)
+        self.save_session_soon()
+
+    def toggle_side(self):
+        """F9: the list hides, leaving the text the whole width; F9 again brings it back at its width."""
+        self.side_shown = not self.side_shown
+        self.side.set_visible(self.side_shown)
+        if self.side_shown:
+            self.paned.set_position(self.side_width)
+        self.save_session_soon()
+
+    # ---------------------------------------------------------------- the documents
+    def current_doc(self):
+        return self.current
+
+    def new_tab(self, path=None):
+        doc = Document(path)
+        doc.window = self
+        self.apply_scheme(doc)
+        self.apply_wrap(doc)
+        self.attach_spell(doc)
+        if not path and self.save_type == "md":          # a new document is Markdown: coloured as Markdown
+            doc.buffer.set_language(GtkSource.LanguageManager.get_default().get_language("markdown"))
+        self.docs.append(doc)
+        self.stack.add_child(doc.scroller)
+        doc.buffer.connect("notify::cursor-position", lambda *_: self.update_status() if doc is self.current else None)
+        doc.buffer.connect("changed", lambda *_: self.refresh_preview_soon() if doc is self.current else None)
+        doc.view.get_vadjustment().connect("value-changed", lambda *_: self.follow_scroll() if doc is self.current else None)
+        self.rebuild_list()
+        self.show_doc(doc)
+        doc.view.grab_focus()
+        self.save_session_soon()
+        return doc
+
+    def show_doc(self, doc):
+        if doc is None:
+            return
+        self.current = doc
+        self.stack.set_visible_child(doc.scroller)
+        row = self._rows.get(doc)
+        if row is not None and self.listbox.get_selected_row() is not row:
+            self.listbox.select_row(row)
+        self.update_title()
+        self.update_status()
+        self.refresh_preview()
+        self.save_session_soon()
+
+    def step_doc(self, d):
+        """Ctrl+Page Down / Ctrl+Page Up: the next or previous document, in the list's order."""
+        order = [doc for doc in self.list_order()]
+        if not order or self.current not in order:
+            return
+        i = (order.index(self.current) + d) % len(order)
+        self.show_doc(order[i])
+        order[i].view.grab_focus()
+
+    def doc_changed(self, doc):
+        self.update_row(doc)
+        self.update_title()
+        self.update_status()
+
+    def update_title(self):
+        doc = self.current
+        if doc is None:
+            self.title_label.set_text(APP_NAME)
+            self.subtitle_label.set_text("")
+            return
+        self.title_label.set_text(("• " if doc.dirty else "") + doc.name())
+        self.subtitle_label.set_text(tilde(os.path.dirname(doc.path)) if doc.path else "not saved yet")
+        self.window.set_title("%s — %s" % (doc.name(), APP_NAME))
+
+    def update_tab_title(self, doc):        # (1.0.1's name, kept for anything that calls it)
+        self.doc_changed(doc)
+
+    # ---------------------------------------------------------------- the tree of open documents
+    def groups(self):
+        """[(folder or None, [docs])], folders in the order their first document was opened; unsaved last."""
+        order, by = [], {}
+        for doc in self.docs:
+            key = os.path.dirname(doc.path) if doc.path else None
+            if key not in by:
+                by[key] = []
+                order.append(key)
+        for doc in self.docs:
+            by[os.path.dirname(doc.path) if doc.path else None].append(doc)
+        order.sort(key=lambda k: k is None)
+        return [(k, by[k]) for k in order]
+
+    def list_order(self):
+        return [d for _k, docs in self.groups() for d in docs]
+
+    def rebuild_list(self):
+        lb = self.listbox
+        child = lb.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            lb.remove(child)
+            child = nxt
+        self._rows = {}
+        self._wheres = []               # folders' locations: hidden when the list is narrow
+        for folder, docs in self.groups():
+            key = folder or ""
+            folded = key in self.collapsed
+            frow = Gtk.ListBoxRow()
+            frow.kind, frow.folder = "folder", key
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            box.set_margin_start(4); box.set_margin_end(6); box.set_margin_top(3); box.set_margin_bottom(3)
+            arrow = Gtk.Image.new_from_icon_name("pan-end-symbolic" if folded else "pan-down-symbolic")
+            box.append(arrow)
+            name = Gtk.Label(label=os.path.basename(folder) or folder if folder else "Unsaved")
+            name.add_css_class("rpad-folder")
+            name.set_xalign(0)
+            name.set_ellipsize(Pango.EllipsizeMode.END)
+            name.set_hexpand(True)
+            box.append(name)
+            if folder:
+                where = Gtk.Label(label=tilde(os.path.dirname(folder)))
+                where.add_css_class("rpad-where")
+                where.set_ellipsize(Pango.EllipsizeMode.START)
+                where.set_max_width_chars(14)
+                box.append(where)
+                self._wheres.append(where)
+            frow.set_child(box)
+            frow.set_tooltip_text(folder or "New documents not saved yet")
+            frow.set_selectable(False)
+            lb.append(frow)
+            for doc in docs:
+                row = Gtk.ListBoxRow()
+                row.kind, row.doc = "doc", doc
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+                box.set_margin_start(24); box.set_margin_end(4); box.set_margin_top(2); box.set_margin_bottom(2)
+                box.append(Gtk.Image.new_from_icon_name("text-x-generic-symbolic"))
+                lab = Gtk.Label()
+                lab.set_xalign(0)
+                lab.set_hexpand(True)
+                lab.set_ellipsize(Pango.EllipsizeMode.END)        # the start of the name shows in a narrow list
+                box.append(lab)
+                dot = Gtk.Label(label="●")
+                dot.add_css_class("rpad-dot")
+                dot.set_tooltip_text("Not saved")
+                box.append(dot)
+                close = Gtk.Button.new_from_icon_name("window-close-symbolic")
+                close.add_css_class("flat")
+                close.add_css_class("rpad-close")
+                close.set_tooltip_text("Close (Ctrl+W)")
+                close.connect("clicked", lambda _b, d=doc: self.close_doc(d))
+                box.append(close)
+                row.set_child(box)
+                row.label, row.dot = lab, dot
+                row.set_tooltip_text(doc.path or "Not saved yet")
+                row.set_visible(not folded)
+                lb.append(row)
+                self._rows[doc] = row
+                self.update_row(doc)
+        self.fit_side()
+        n = len(self.docs)
+        self.count_label.set_text(str(n))
+        foot = []
+        if self.reopened:
+            foot.append("Reopened from last time: %d" % self.reopened)
+        foot.append("Ctrl+W closes one · Ctrl+[ ] resize · F9 hide")
+        self.foot_label.set_text("\n".join(foot))
+        if self.current in self._rows:
+            lb.select_row(self._rows[self.current])
+
+    def update_row(self, doc):
+        row = self._rows.get(doc)
+        if row is None:
+            return
+        row.label.set_text(doc.name())
+        row.dot.set_visible(doc.dirty)
+
+    def on_row_activated(self, _lb, row):
+        if getattr(row, "kind", "") == "folder":
+            if row.folder in self.collapsed:
+                self.collapsed.discard(row.folder)
+            else:
+                self.collapsed.add(row.folder)
+            self.rebuild_list()
+            self.save_session_soon()
+        elif getattr(row, "kind", "") == "doc":
+            self.show_doc(row.doc)
+            row.doc.view.grab_focus()
+
+    # ---------------------------------------------------------------- status, opening, saving
+    def update_status(self):
+        doc = self.current
+        if not doc:
+            return
+        it = doc.buffer.get_iter_at_mark(doc.buffer.get_insert())
+        self.status.set_text(f"Line {it.get_line()+1}, Column {it.get_line_offset()+1}   •   "
+                             f"{'Modified' if doc.dirty else 'Saved'}")
+
+    def open_path(self, path, show=True):
+        if not path:
+            return None
+        path = os.path.abspath(path)
+        for d in self.docs:
+            if d.path == path:
+                if show:
+                    self.show_doc(d)
+                return d
+        # an empty, untouched Untitled gives way to the file opened
+        lone = self.docs[0] if len(self.docs) == 1 and not self.docs[0].path and not self.docs[0].dirty \
+            and self.docs[0].buffer.get_char_count() == 0 else None
+        try:
+            doc = self.new_tab(path)
+        except Exception as e:
+            self.message("Open failed", str(e))
+            return None
+        if lone is not None:
+            self.drop_doc(lone)
+        return doc
+
+    def open_dialog(self):
+        dialog = Gtk.FileChooserNative(title="Open file", transient_for=self.window,
+                                       action=Gtk.FileChooserAction.OPEN,
+                                       accept_label="Open", cancel_label="Cancel")
+        if self.current and self.current.path:
+            dialog.set_current_folder(Gio.File.new_for_path(os.path.dirname(self.current.path)))
+        dialog.connect("response", self.on_open_response)
+        dialog.show()
+        self._dialog = dialog
+
+    def on_open_response(self, dialog, response):
+        if response == Gtk.ResponseType.ACCEPT:
+            f = dialog.get_file()
+            if f:
+                self.open_path(f.get_path())
+        dialog.destroy()
+
+    def save_current(self):
+        doc = self.current
+        if not doc:
+            return
+        if doc.path:
+            try:
+                doc.save()
+                self.doc_saved(doc)
+            except Exception as e:
+                self.message("Save failed", str(e))
+        else:
+            self.save_as_dialog()
+
+    def doc_saved(self, doc):
+        self.rebuild_list()            # a newly named document moves to its folder in the list
+        self.update_title()
+        self.update_status()
+        self.save_session_soon()
+
+    # ---------------------------------------------------------------- Save As: Markdown or plain text (1.1.3)
+    TYPES = {"md": ("Markdown (.md)", ["*.md", "*.markdown"], ".md"),
+             "txt": ("Plain text (.txt)", ["*.txt"], ".txt"),
+             "all": ("All files (name as typed)", ["*"], "")}
+
+    def suggested_name(self, doc, kind):
+        """The first line as the name ("# The Harbour" gives "The Harbour.md"), or Untitled."""
+        if doc is not None and doc.path:
+            stem = os.path.splitext(os.path.basename(doc.path))[0]
+        else:
+            stem = ""
+            if doc is not None:
+                start, end = doc.buffer.get_bounds()
+                for line in doc.buffer.get_text(start, end, False).splitlines():
+                    t = line.strip().lstrip("#>*-+ \t").strip().strip("*_`").strip()
+                    if t:
+                        stem = t
+                        break
+            stem = "".join(c for c in stem if c not in '/\\:*?"<>|\x00').strip(" .")
+            stem = " ".join(stem.split())
+            if len(stem) > 60:                      # a long first line: up to a whole word
+                cut = stem[:60].rsplit(" ", 1)[0]
+                stem = (cut if len(cut) > 20 else stem[:60]).rstrip(" ,;:-")
+            stem = stem or "Untitled"
+        return stem + self.TYPES[kind][2] if kind != "all" else stem + ".md"
+
+    @classmethod
+    def fit_ending(cls, path, kind):
+        """The file name's ending to match the type chosen: a .txt chosen as Markdown becomes .md, and so on.
+        "All files" keeps the name as typed."""
+        if kind == "all":
+            return path
+        root, ext = os.path.splitext(path)
+        if kind == "md":
+            return path if ext.lower() in (".md", ".markdown") else (root if ext.lower() == ".txt" else path) + ".md"
+        return path if ext.lower() == ".txt" else (root if ext.lower() in (".md", ".markdown") else path) + ".txt"
+
+    def save_as_dialog(self):
+        dialog = Gtk.FileChooserNative(title="Save file", transient_for=self.window,
+                                       action=Gtk.FileChooserAction.SAVE,
+                                       accept_label="Save", cancel_label="Cancel")
+        doc = self.current
+        if doc and doc.path:
+            ext = os.path.splitext(doc.path)[1].lower()
+            kind = "md" if ext in (".md", ".markdown") else ("txt" if ext == ".txt" else "all")
+        else:
+            kind = self.save_type
+        self._filters = {}
+        for k, (label, patterns, _e) in self.TYPES.items():
+            f = Gtk.FileFilter()
+            f.set_name(label)
+            for pat in patterns:
+                f.add_pattern(pat)
+            dialog.add_filter(f)
+            self._filters[k] = f
+        dialog.set_filter(self._filters[kind])
+        dialog.set_current_name(self.suggested_name(doc, kind) if not (doc and doc.path) else os.path.basename(doc.path))
+        if doc and doc.path:
+            dialog.set_current_folder(Gio.File.new_for_path(os.path.dirname(doc.path)))
+        dialog.connect("response", self.on_save_response)
+        dialog.show()
+        self._dialog = dialog
+
+    def on_save_response(self, dialog, response):
+        if response == Gtk.ResponseType.ACCEPT:
+            f = dialog.get_file()
+            doc = self.current
+            if f and doc:
+                chosen = dialog.get_filter()
+                kind = next((k for k, flt in getattr(self, "_filters", {}).items() if flt is chosen), "all")
+                path = self.fit_ending(f.get_path(), kind)
+                if kind in ("md", "txt"):
+                    self.save_type = kind               # the next new document starts as this type
+                    self.save_session_soon()
+                try:
+                    if path != f.get_path() and os.path.exists(path):
+                        raise OSError("%s already exists (the name was changed to end in %s)"
+                                      % (os.path.basename(path), self.TYPES[kind][2]))
+                    doc.save(path)
+                    self.doc_saved(doc)
+                    if getattr(self, "_close_after_save", None) is doc:
+                        self.drop_doc(doc)
+                        if not self.docs:
+                            self.new_tab()
+                except Exception as e:
+                    self.message("Save failed", str(e))
+        self._close_after_save = None
+        dialog.destroy()
+
+    # ---------------------------------------------------------------- closing
+    def close_current(self):
+        self.close_doc(self.current)
+
+    def close_doc(self, doc, answer=None):
+        """Close a document. One with unsaved changes asks first: Save, Close Without Saving, or Cancel."""
+        if doc is None:
+            return
+        if doc.dirty and answer is None:
+            self.show_doc(doc)
+            self.ask("Save changes to %s?" % doc.name(), "If you close it without saving, the changes are lost.",
+                     ["Cancel", "Close Without Saving", "Save"], lambda i: self.close_doc(doc, i), cancel=0, default=2)
+            return
+        if doc.dirty and answer == 2:                  # Save, then close
+            if not doc.path:
+                self._close_after_save = doc
+                self.save_as_dialog()
+                return
+            try:
+                doc.save()
+            except Exception as e:
+                self.message("Save failed", str(e))
+                return
+        elif doc.dirty and answer != 1:                # Cancel
+            return
+        self.drop_doc(doc)
+        if not self.docs:
+            self.new_tab()
+
+    def drop_doc(self, doc):
+        order = self.list_order()
+        i = order.index(doc) if doc in order else 0
+        self.docs.remove(doc)
+        self.stack.remove(doc.scroller)
+        doc.window = None
+        if self.current is doc:
+            self.current = None
+        self.rebuild_list()
+        if self.current is None and self.docs:
+            order = self.list_order()
+            nxt = order[min(i, len(order) - 1)]
+            self.show_doc(nxt)
+            nxt.view.grab_focus()
+        self.save_session_soon()
+
+    def on_close(self, *_):
+        for doc in self.docs:
+            if doc.dirty:
+                self.show_doc(doc)
+                self.message("Unsaved changes", "Save or close modified documents before exiting.")
+                return True
+        self.save_session()
+        return False
+
+    # ---------------------------------------------------------------- the session
+    def load_session_settings(self):
+        try:
+            with open(session_path(), encoding="utf-8") as f:
+                self.session = json.load(f)
+        except (OSError, ValueError):
+            self.session = {}
+        s = self.session
+        try:
+            self.side_width = max(SIDE_MIN, int(s.get("side_width", SIDE_DEFAULT)))
+        except (TypeError, ValueError):
+            self.side_width = SIDE_DEFAULT
+        self.side_shown = bool(s.get("side_shown", True))
+        self.collapsed = set(s.get("collapsed", []))
+        try:
+            self.font_size = max(7, min(32, int(s.get("font_size", 12))))
+        except (TypeError, ValueError):
+            self.font_size = 12
+        self.dark = bool(s.get("dark", False))
+        self.wrap = bool(s.get("wrap", True))
+        self.save_type = s.get("save_type", "md") if s.get("save_type") in ("md", "txt") else "md"
+        self.preview_shown = bool(s.get("preview_shown", False))
+        self.spell_on = bool(s.get("spell", True))
+        self.spell_lang = s.get("spell_lang") or None
+        self.print_formatted = bool(s.get("print_formatted", True))
+        try:
+            self.preview_frac = min(0.85, max(0.15, float(s.get("preview_frac", 0.5))))
+        except (TypeError, ValueError):
+            self.preview_frac = 0.5
+        if self.dark:
+            Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+        w, h = s.get("width", 1000), s.get("height", 700)
+        try:
+            self.window.set_default_size(max(400, int(w)), max(300, int(h)))
+        except (TypeError, ValueError):
+            self.window.set_default_size(1000, 700)
+        if s.get("maximized"):
+            self.window.maximize()
+
+    def restore_documents(self):
+        """Documents open when rpad was last closed come back, in the same order, until you close them."""
+        want = [p for p in self.session.get("documents", []) if isinstance(p, str) and os.path.isfile(p)]
+        cur = self.session.get("current")
+        for p in want:
+            try:
+                self.new_tab(p)
+                self.reopened += 1
+            except Exception:
+                pass
+        if self.reopened:
+            self.rebuild_list()
+            pick = next((d for d in self.docs if d.path == cur), self.docs[-1])
+            self.show_doc(pick)
+            GLib.idle_add(lambda: (pick.view.grab_focus(), False)[1])
+            missing = len(self.session.get("documents", [])) - self.reopened
+            if missing > 0:
+                self.status.set_text("%d document%s from last time %s no longer there" %
+                                     (missing, "" if missing == 1 else "s", "is" if missing == 1 else "are"))
+
+    def save_session_soon(self):
+        if not self._save_pending:
+            self._save_pending = True
+            GLib.timeout_add(400, self._save_now)
+
+    def _save_now(self):
+        self._save_pending = False
+        self.save_session()
+        return False
+
+    def save_session(self):
+        if self.window is None:
+            return
+        s = {"version": VERSION,
+             "documents": [d.path for d in self.docs if d.path],
+             "current": self.current.path if self.current and self.current.path else None,
+             "side_width": int(self.side_width), "side_shown": self.side_shown,
+             "collapsed": sorted(self.collapsed), "font_size": self.font_size, "dark": self.dark,
+             "wrap": self.wrap, "save_type": self.save_type,
+             "preview_shown": self.preview_shown, "preview_frac": round(self.preview_frac, 3),
+             "spell": self.spell_on, "spell_lang": self.spell_lang, "print_formatted": self.print_formatted,
+             "maximized": self.window.is_maximized()}
+        if not self.window.is_maximized():
+            w, h = self.window.get_default_size()
+            if self.window.get_width() > 0:
+                w, h = self.window.get_width(), self.window.get_height()
+            s["width"], s["height"] = w, h
+        else:
+            s["width"], s["height"] = self.session.get("width", 1000), self.session.get("height", 700)
+        try:
+            tmp = session_path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(s, f, indent=1)
+            os.replace(tmp, session_path())
+        except OSError:
+            pass
+        self.session = s
+
+    # ---------------------------------------------------------------- find, replace, look
+    def find_text(self, entry):
+        doc = self.current
+        if not doc:
+            return
+        text = entry.get_text()
+        if not text:
+            return
+        start = doc.buffer.get_iter_at_mark(doc.buffer.get_insert())
+        found = start.forward_search(text, Gtk.TextSearchFlags.CASE_INSENSITIVE, None)
+        if not found:
+            found = doc.buffer.get_start_iter().forward_search(
+                text, Gtk.TextSearchFlags.CASE_INSENSITIVE, None)
+        if found:
+            a, b = found
+            doc.buffer.select_range(a, b)
+            doc.view.scroll_to_iter(a, 0.15, False, 0, 0)
+
+    def replace_dialog(self, *_):
+        doc = self.current
+        if not doc:
+            return
+        box = Gtk.Dialog(title="Find and replace", transient_for=self.window, modal=True)
+        box.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        box.add_button("Replace all", Gtk.ResponseType.ACCEPT)
+        content = box.get_content_area()
+        find = Gtk.Entry(); find.set_placeholder_text("Find")
+        repl = Gtk.Entry(); repl.set_placeholder_text("Replace with")
+        content.append(find); content.append(repl)
+        box.connect("response", self.on_replace_response, find, repl)
+        box.present()
+
+    def on_replace_response(self, dialog, response, find, repl):
+        doc = self.current
+        if response == Gtk.ResponseType.ACCEPT and doc and find.get_text():
+            start, end = doc.buffer.get_bounds()
+            content = doc.buffer.get_text(start, end, True)
+            doc.buffer.set_text(content.replace(find.get_text(), repl.get_text()))
+        dialog.destroy()
+
+    # ---------------------------------------------------------------- printing (1.1.6)
+    def is_markdown(self, doc):
+        if doc.path:
+            return os.path.splitext(doc.path)[1].lower() in (".md", ".markdown", ".mdown", ".mkd")
+        lang = doc.buffer.get_language()
+        return lang is not None and lang.get_id() == "markdown"
+
+    def print_doc(self, export_to=None, formatted=None):
+        """Print the document: Markdown formatted as the preview shows it (headings large, bold, bullets; no # or **),
+        other files as they are; the name at the top of each page, "Page 2 of 5" at the bottom.
+        export_to: a PDF file, without the dialog (for the tests)."""
+        doc = self.current
+        if doc is None:
+            return
+        md = self.is_markdown(doc)
+        self._print_formatted = md and (self.print_formatted if formatted is None else bool(formatted))
+        op = Gtk.PrintOperation()
+        op.set_job_name(doc.name())
+        op.set_embed_page_setup(True)
+        if getattr(self, "_print_settings", None) is not None:
+            op.set_print_settings(self._print_settings)
+        if getattr(self, "_page_setup", None) is not None:
+            op.set_default_page_setup(self._page_setup)
+        if md and export_to is None:            # the dialog's own tab: formatted, or as typed
+            op.set_custom_tab_label("Markdown")
+            op.connect("create-custom-widget", self._print_tab)
+            op.connect("custom-widget-apply", lambda _op, w: setattr(self, "_print_formatted", w.choice.get_active()))
+        state = {}
+
+        def begin(op_, ctx):
+            start, end = doc.buffer.get_bounds()
+            text = doc.buffer.get_text(start, end, False)
+            if self._print_formatted:                  # laid out here, with real heading sizes and spacing
+                pr = MdPrinter(text, doc.name(), self.preview.get_pango_context().get_font_description())
+                op_.set_n_pages(pr.paginate(ctx))
+                state["comp"] = pr
+                return
+            pbuf = GtkSource.Buffer()
+            pbuf.set_text(text)
+            comp = GtkSource.PrintCompositor.new(pbuf)
+            comp.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+            comp.set_highlight_syntax(self._print_formatted)    # formatted: the styles; as typed: plain black
+            comp.set_body_font_name("Serif 11" if self._print_formatted else "Monospace 10")
+            comp.set_print_line_numbers(0)
+            for side in ("top", "bottom", "left", "right"):
+                getattr(comp, "set_%s_margin" % side)(18, Gtk.Unit.MM)
+            comp.set_header_font_name("Sans 8")
+            comp.set_footer_font_name("Sans 8")
+            comp.set_print_header(True)
+            comp.set_header_format(False, doc.name(), None, None)
+            comp.set_print_footer(True)
+            comp.set_footer_format(False, None, "Page %N of %Q", None)
+            while not comp.paginate(ctx):
+                pass
+            op_.set_n_pages(comp.get_n_pages())
+            state["comp"] = comp
+
+        op.connect("begin-print", begin)
+        op.connect("draw-page", lambda op_, ctx, n: (state["comp"].draw(ctx, n) if isinstance(state["comp"], MdPrinter)
+                                                       else state["comp"].draw_page(ctx, n)))
+        if export_to:
+            op.set_export_filename(export_to)
+            res = op.run(Gtk.PrintOperationAction.EXPORT, self.window)
+        else:
+            op.set_allow_async(True)
+            res = op.run(Gtk.PrintOperationAction.PRINT_DIALOG, self.window)
+        if res in (Gtk.PrintOperationResult.APPLY, Gtk.PrintOperationResult.IN_PROGRESS):
+            self._print_settings = op.get_print_settings()
+            self._page_setup = op.get_default_page_setup()
+            if md and export_to is None:
+                self.print_formatted = self._print_formatted
+                self.save_session_soon()
+        self._last_print = state
+        return res
+
+    def _print_tab(self, op):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_start(16); box.set_margin_top(16)
+        a = Gtk.CheckButton(label="Formatted, as the preview shows it (headings, bold, bullets)")
+        b = Gtk.CheckButton(label="As typed (the Markdown, with its # and ** marks)")
+        b.set_group(a)
+        (a if self.print_formatted else b).set_active(True)
+        box.append(a)
+        box.append(b)
+        box.choice = a
+        return box
+
+    # ---------------------------------------------------------------- spelling (1.1.5)
+    def pick_language(self):
+        """The language kept from last time; else the system's (LANG); else English (UK), English (US), the first."""
+        have = dictionaries()
+        if self.spell_lang in have:
+            return self.spell_lang
+        sys_lang = (os.environ.get("LANG") or "").split(".")[0]
+        for code in (sys_lang, "en_GB", "en_US"):
+            if code in have:
+                return code
+        return have[0] if have else None
+
+    def make_spell_button(self):
+        self.spell_btn = Gtk.MenuButton()
+        self.spell_btn.set_icon_name("tools-check-spelling-symbolic")
+        self.spell_btn.set_tooltip_text("Spelling (F7 on or off)")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_start(8); box.set_margin_end(8); box.set_margin_top(8); box.set_margin_bottom(8)
+        self.spell_check = Gtk.CheckButton(label="Check spelling (F7)")
+        self.spell_check.connect("toggled", lambda b: self.set_spell(b.get_active()))
+        box.append(self.spell_check)
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self.lang_buttons = {}
+        group = None
+        for code in dictionaries():
+            rb = Gtk.CheckButton(label=LANG_NAMES.get(code, code))
+            if group is None:
+                group = rb
+            else:
+                rb.set_group(group)
+            rb.connect("toggled", lambda b, c=code: self.set_spell_language(c) if b.get_active() else None)
+            box.append(rb)
+            self.lang_buttons[code] = rb
+        if Spelling is None or not self.lang_buttons:
+            note = Gtk.Label(label="Spelling needs the package gir1.2-spelling-1\nand a dictionary (hunspell-en-gb)."
+                             if Spelling is None else "No dictionaries installed:\nsudo apt install hunspell-en-gb")
+            note.set_xalign(0)
+            box.append(note)
+            self.spell_check.set_sensitive(False)
+        pop = Gtk.Popover()
+        pop.set_child(box)
+        self.spell_btn.set_popover(pop)
+        # (in the bottom bar: in the top bar, GTK counts a button's width twice, to keep the title centred)
+        self.checker = None
+        if Spelling is not None and self.lang_buttons:
+            self.spell_lang = self.pick_language()
+            self.checker = Spelling.Checker.new(Spelling.Provider.get_default(), self.spell_lang)
+            for w in sorted(libreoffice_words()):
+                self.checker.ignore_word(w)
+            self.lang_buttons[self.spell_lang].set_active(True)
+        self.spell_check.set_active(self.spell_on and self.checker is not None)
+        return self.spell_btn
+
+    def attach_spell(self, doc):
+        """Misspelt words underlined; right-click for suggestions, Ignore, Add to Dictionary. Words added go to
+        the personal word list Ross Writer and Ross Note use too (~/.config/enchant/<language>.dic)."""
+        if self.checker is None:
+            return
+        doc.spell = Spelling.TextBufferAdapter.new(doc.buffer, self.checker)
+        doc.view.set_extra_menu(doc.spell.get_menu_model())
+        doc.view.insert_action_group("spelling", doc.spell)
+        doc.spell.set_enabled(self.spell_on)
+
+    def set_spell(self, on):
+        on = bool(on) and self.checker is not None
+        self.spell_on = on
+        if self.spell_check.get_active() != on:
+            self.spell_check.set_active(on)
+        for d in self.docs:
+            if getattr(d, "spell", None) is not None:
+                d.spell.set_enabled(on)
+        if hasattr(self, "status"):
+            self.status.set_text("Spelling: %s" % ("on, " + LANG_NAMES.get(self.spell_lang, self.spell_lang or "")
+                                                   if on else "off"))
+        self.save_session_soon()
+
+    def set_spell_language(self, code):
+        if self.checker is None or code == self.checker.get_language():
+            self.spell_lang = code
+            return
+        self.spell_lang = code
+        self.checker.set_language(code)
+        for w in sorted(libreoffice_words()):          # a new language starts afresh: LibreOffice's words again
+            self.checker.ignore_word(w)
+        for d in self.docs:
+            if getattr(d, "spell", None) is not None:
+                d.spell.invalidate_all()
+        if hasattr(self, "status"):
+            self.status.set_text("Spelling: %s" % LANG_NAMES.get(code, code))
+        self.save_session_soon()
+
+    # ---------------------------------------------------------------- the preview (1.1.4)
+    def set_preview(self, on):
+        self.preview_shown = bool(on)
+        if self.preview_shown:
+            self._placing = True              # GTK's first position on showing isn't your choice
+        self.preview_scroll.set_visible(self.preview_shown)
+        if self.preview_btn.get_active() != self.preview_shown:
+            self.preview_btn.set_active(self.preview_shown)
+        if self.preview_shown:
+            GLib.idle_add(self._place_preview_divider)
+            self.refresh_preview()
+        self.save_session_soon()
+
+    def _place_preview_divider(self, tries=[0]):
+        """The divider where it was left (as a share of the width), once the window has its width."""
+        w = self.vsplit.get_width()
+        if w <= 120:
+            self._placing = True              # until then, the default position isn't taken for your choice
+            GLib.timeout_add(50, self._place_preview_divider)
+            return False
+        self._placing = True
+        self.vsplit.set_position(int(w * self.preview_frac))
+        GLib.timeout_add(80, self._placed)
+        return False
+
+    def _placed(self):
+        self._placing = False
+        return False
+
+    def on_preview_divider(self, *_):
+        w = self.vsplit.get_width()
+        if self.preview_shown and w > 120 and not getattr(self, "_placing", False):
+            self.preview_frac = min(0.85, max(0.15, self.vsplit.get_position() / w))
+            self.save_session_soon()
+
+    def refresh_preview_soon(self):
+        if self.preview_shown and not self._preview_pending:
+            self._preview_pending = True
+            GLib.timeout_add(250, self._refresh_now)
+
+    def _refresh_now(self):
+        self._preview_pending = False
+        self.refresh_preview()
+        return False
+
+    def refresh_preview(self):
+        if not self.preview_shown or self.current is None:
+            return
+        b = self.current.buffer
+        start, end = b.get_bounds()
+        self.preview.show_markdown(b.get_text(start, end, False))
+        GLib.idle_add(lambda: (self.follow_scroll(), False)[1])
+
+    def follow_scroll(self):
+        """The preview keeps to the same place as the text (as a share of the way down)."""
+        if not self.preview_shown or self.current is None:
+            return
+        a = self.current.view.get_vadjustment()
+        p = self.preview.get_vadjustment() if self.preview.get_vadjustment() else self.preview_scroll.get_vadjustment()
+        span = a.get_upper() - a.get_page_size()
+        frac = a.get_value() / span if span > 0 else 0
+        p.set_value(frac * max(0, p.get_upper() - p.get_page_size()))
+
+    # ---------------------------------------------------------------- Markdown formatting (1.1.4)
+    def wrap_marks(self, before, after):
+        """Ctrl+B **bold**, Ctrl+I *italic*, Ctrl+U <u>underline</u>: around the selection (again: taken off);
+        with nothing selected, around the word at the cursor, or a pair to type between."""
+        doc = self.current
+        if doc is None:
+            return
+        b = doc.buffer
+        if b.get_has_selection():
+            s_, e_ = b.get_selection_bounds()
+        else:
+            s_ = b.get_iter_at_mark(b.get_insert())
+            e_ = s_.copy()
+            if s_.inside_word() or (s_.ends_word() and not s_.starts_word()):
+                if not s_.starts_word():
+                    s_.backward_word_start()
+                if not e_.ends_word():
+                    e_.forward_word_end()
+        text = b.get_text(s_, e_, False)
+        a0, a1 = s_.get_offset(), e_.get_offset()
+        b.begin_user_action()
+        # already marked (inside or just outside the selection): take the marks off
+        if text.startswith(before) and text.endswith(after) and len(text) >= len(before) + len(after) and text:
+            inner = text[len(before):len(text) - len(after)]
+            b.delete(s_, e_)
+            it = b.get_iter_at_offset(a0)
+            b.insert(it, inner)
+            b.select_range(b.get_iter_at_offset(a0), b.get_iter_at_offset(a0 + len(inner)))
+        else:
+            o0 = b.get_iter_at_offset(max(0, a0 - len(before)))
+            o1 = b.get_iter_at_offset(a1 + len(after))
+            if a0 >= len(before) and b.get_text(o0, b.get_iter_at_offset(a0), False) == before and \
+                    b.get_text(b.get_iter_at_offset(a1), o1, False) == after and \
+                    not (before == "*" and b.get_text(b.get_iter_at_offset(max(0, a0 - 2)), b.get_iter_at_offset(a0), False) == "**"
+                         and b.get_text(b.get_iter_at_offset(a1), b.get_iter_at_offset(a1 + 2), False) == "**"):
+                b.delete(b.get_iter_at_offset(a1), b.get_iter_at_offset(a1 + len(after)))
+                b.delete(b.get_iter_at_offset(a0 - len(before)), b.get_iter_at_offset(a0))
+                b.select_range(b.get_iter_at_offset(a0 - len(before)), b.get_iter_at_offset(a1 - len(before)))
+            else:
+                b.insert(b.get_iter_at_offset(a1), after)
+                b.insert(b.get_iter_at_offset(a0), before)
+                if a0 == a1:
+                    b.place_cursor(b.get_iter_at_offset(a0 + len(before)))
+                else:
+                    b.select_range(b.get_iter_at_offset(a0 + len(before)), b.get_iter_at_offset(a1 + len(before)))
+        b.end_user_action()
+        doc.view.grab_focus()
+
+    def heading(self, level):
+        """Ctrl+1, Ctrl+2, Ctrl+3: the line (or lines selected) as a heading # / ## / ###; the same again,
+        or Ctrl+0, makes it a plain line."""
+        doc = self.current
+        if doc is None:
+            return
+        b = doc.buffer
+        if b.get_has_selection():
+            s_, e_ = b.get_selection_bounds()
+        else:
+            s_ = e_ = b.get_iter_at_mark(b.get_insert())
+        first, last = s_.get_line(), e_.get_line()
+        import re
+        b.begin_user_action()
+        for ln in range(first, last + 1):
+            ok, a = b.get_iter_at_line(ln)
+            if not ok:
+                continue
+            z = a.copy()
+            if not z.ends_line():
+                z.forward_to_line_end()
+            line = b.get_text(a, z, False)
+            m = re.match(r"^(#{1,6})\s+", line)
+            cur = len(m.group(1)) if m else 0
+            body = line[m.end():] if m else line
+            new = body if (level == 0 or cur == level) else "#" * level + " " + body
+            if new != line:
+                b.delete(a, z)
+                ok, a = b.get_iter_at_line(ln)
+                b.insert(a, new)
+        b.end_user_action()
+        doc.view.grab_focus()
+
+    def toggle_theme(self, *_):
+        self.dark = not self.dark
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", self.dark)
+        for d in self.docs:
+            self.apply_scheme(d)
+        self.save_session_soon()
+
+    def apply_wrap(self, doc):
+        """Wrapped: long lines fold at the edge, at a space (or within a word too long for the line), and
+        re-flow as the window or the list is resized; no sideways scrolling. Unwrapped: as 1.0.1."""
+        doc.view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR if self.wrap else Gtk.WrapMode.NONE)
+        doc.scroller.set_policy(Gtk.PolicyType.NEVER if self.wrap else Gtk.PolicyType.AUTOMATIC,
+                                Gtk.PolicyType.AUTOMATIC)
+
+    def set_wrap(self, on):
+        self.wrap = bool(on)
+        for d in self.docs:
+            self.apply_wrap(d)
+        self.status.set_text("Wrap long lines: %s" % ("on" if self.wrap else "off"))
+        self.save_session_soon()
+
+    def apply_scheme(self, doc):
+        """The text's own colours follow dark mode too (1.0.1 left the text white in dark mode)."""
+        m = GtkSource.StyleSchemeManager.get_default()
+        ids = m.get_scheme_ids() or []
+        want = ("Adwaita-dark", "classic-dark", "oblivion") if self.dark else ("Adwaita", "classic")
+        for sid in want:
+            if sid in ids:
+                doc.buffer.set_style_scheme(m.get_scheme(sid))
+                break
+
+    def apply_font(self):
+        css = ".rpad-text { font-size: %dpt; }" % self.font_size
+        self.font_provider.load_from_data(css.encode())
+
+    def change_font(self, amount):
+        """Ctrl+ / Ctrl−: the text size, for every document (one style, replaced; kept)."""
+        self.font_size = max(7, min(32, self.font_size + amount))
+        self.apply_font()
+        self.status.set_text("Text size: %d pt" % self.font_size)
+        self.save_session_soon()
+
+    def message(self, title, body):
+        """(1.0.1 called set_secondary_text, which GTK 4 doesn't have: its messages never appeared.)"""
+        self.ask(title, body, ["Close"], None)
+
+    def ask(self, title, body, buttons, then, cancel=0, default=None):
+        """A question with buttons; then(index of the button) once answered (cancel's index for Escape)."""
+        self.last_question = (title, body, buttons)
+        d = Gtk.AlertDialog()
+        d.set_message(title)
+        d.set_detail(body)
+        d.set_buttons(buttons)
+        d.set_cancel_button(cancel)
+        d.set_default_button(len(buttons) - 1 if default is None else default)
+        d.set_modal(True)
+
+        def done(dlg, result):
+            try:
+                i = dlg.choose_finish(result)
+            except GLib.Error:
+                i = cancel
+            if then is not None:
+                then(i)
+        d.choose(self.window, None, done)
+        self._alert = d
+
+
+def main():
+    GLib.set_application_name(APP_NAME)
+    Gtk.Window.set_default_icon_name("ross-pad")      # 1.2.1: the green RP icon
+    app = RPad()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
