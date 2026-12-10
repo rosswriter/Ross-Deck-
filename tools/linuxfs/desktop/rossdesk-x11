@@ -278,6 +278,52 @@ mate_timing() {
 
 mark=$HOME/.local/share/rossdesk/$kind-set
 
+# IceWM's size: it has no settings service, so the text size is given to everything that draws. Its own fonts in the
+# themes are fixed in pixels (12 px whatever the dpi), so prefoverride, rewritten at every start, names them in points,
+# which the X resource Xft.dpi then scales, and scales its icons and title bars to match. GTK and Qt programs get the
+# same through GDK_DPI_SCALE and QT_FONT_DPI. A prefoverride you wrote yourself (without RossDesk's first line) is kept.
+icewm_size() {
+  local dpi=$1 f
+  f=$(awk "BEGIN { printf \"%.2f\", $dpi / 96 }")
+  printf 'Xft.dpi: %s\n' "$dpi" | xrdb -merge 2>/dev/null
+  export GDK_DPI_SCALE=$f QT_FONT_DPI=$dpi
+  local po=$HOME/.icewm/prefoverride
+  if [ -e "$po" ] && ! head -1 "$po" | grep -q '^# RossDesk: text size'; then
+    echo "== rossdesk-x11: IceWM: keeping your own $po"
+    return 0
+  fi
+  px() { awk "BEGIN { printf \"%d\", $1 * $f + 0.5 }"; }
+  mkdir -p "${po%/*}"
+  {
+    echo "# RossDesk: text size from the sign-in screen ($dpi dpi), rewritten at every start. To keep your own, delete this line."
+    echo 'TitleFontNameXft="sans-serif:size=10:bold"'
+    echo 'MenuFontNameXft="sans-serif:size=10"'
+    echo 'StatusFontNameXft="sans-serif:size=10"'
+    echo 'QuickSwitchFontNameXft="sans-serif:size=10"'
+    echo 'NormalButtonFontNameXft="sans-serif:size=10"'
+    echo 'ActiveButtonFontNameXft="sans-serif:size=10:bold"'
+    echo 'NormalTaskBarFontNameXft="sans-serif:size=10"'
+    echo 'ActiveTaskBarFontNameXft="sans-serif:size=10:bold"'
+    echo 'ToolButtonFontNameXft="sans-serif:size=10"'
+    echo 'NormalWorkspaceFontNameXft="sans-serif:size=10"'
+    echo 'ActiveWorkspaceFontNameXft="sans-serif:size=10:bold"'
+    echo 'MinimizedWindowFontNameXft="sans-serif:size=10"'
+    echo 'ListBoxFontNameXft="sans-serif:size=10"'
+    echo 'ToolTipFontNameXft="sans-serif:size=10"'
+    echo 'ClockFontNameXft="sans-serif:size=10"'
+    echo 'InputFontNameXft="monospace:size=10"'
+    echo 'LabelFontNameXft="sans-serif:size=10"'
+    echo "TitleBarHeight=$(px 22)"
+    echo "MenuIconSize=$(px 16)"
+    echo "SmallIconSize=$(px 16)"
+    echo "LargeIconSize=$(px 32)"
+    echo "HugeIconSize=$(px 48)"
+    echo "BorderSizeX=$(px 4)"
+    echo "BorderSizeY=$(px 4)"
+  } > "$po"
+  echo "== rossdesk-x11: IceWM sized for $dpi dpi (x$f)"
+}
+
 # IceWM, the first time: its own settings folder with a start-up file that brings back the wallpaper chosen in
 # Nitrogen, Nitrogen pointed at the picture folders, and "Wallpaper" in the menu. What you change later is kept.
 icewm_setup() {
@@ -354,8 +400,7 @@ set_text_size() {
     mate) gsettings set org.mate.font-rendering dpi "$dpi" 2>/dev/null ;;
     xfce) xfconf-query -c xsettings -p /Xft/DPI -n -t int -s "$dpi" 2>/dev/null ;;
     cinnamon-x11) gsettings set org.cinnamon.desktop.interface text-scaling-factor "$(awk "BEGIN { print $dpi / 96 }")" 2>/dev/null ;;
-    # IceWM has no settings service: the X resource the toolkits read
-    icewm) printf 'Xft.dpi: %s\n' "$dpi" | xrdb -merge 2>/dev/null ;;
+    icewm) icewm_size "$dpi" ;;
   esac
 }
 case $kind in

@@ -237,6 +237,13 @@ def pack_digests(root, name):
                 if member.isfile():
                     digests[member.name] = hashlib.sha256(archive.extractfile(member).read()).hexdigest()
     finally:
+        # the tar reader stops at the archive's end marker; what zstd still has to write (the record's padding) is
+        # read off here, or zstd dies writing into a closed pipe and a good pack looks broken
+        try:
+            while process.stdout.read(1 << 16):
+                pass
+        except (OSError, ValueError):
+            pass
         process.stdout.close()
     if process.wait():
         raise ValueError('Invalid add-on pack ' + name)
