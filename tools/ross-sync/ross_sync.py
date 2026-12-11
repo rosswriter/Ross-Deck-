@@ -20,7 +20,7 @@ import time
 import uuid
 
 APP = "Ross Sync"
-VERSION = "1.0.2"
+VERSION = "1.1.0"
 HOME = os.path.expanduser("~")
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ross-sync")
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "ross-sync")
@@ -130,6 +130,23 @@ def list_drive(path):
         got.append({"name": e.get("Name", ""), "dir": bool(e.get("IsDir")), "size": e.get("Size", 0),
                     "time": e.get("ModTime", "")})
     got.sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    return got
+
+
+_ALL = {"t": 0, "list": None}
+
+
+def drive_everything(fresh=False):
+    """Every folder and file on Drive (for Search): [{path, name, dir}], kept five minutes."""
+    if not fresh and _ALL["list"] is not None and time.time() - _ALL["t"] < 300:
+        return _ALL["list"]
+    out = subprocess.run(base_cmd() + ["lsjson", "-R", "--fast-list", "--drive-skip-gdocs", "--no-mimetype", "--no-modtime",
+                                       rpath("")], capture_output=True, text=True, timeout=900)
+    if out.returncode:
+        raise RuntimeError(last_error(out.stderr) or "Couldn't read Google Drive (%d)." % out.returncode)
+    got = [{"path": e.get("Path", ""), "name": e.get("Name", ""), "dir": bool(e.get("IsDir"))}
+           for e in json.loads(out.stdout or "[]")]
+    _ALL.update(t=time.time(), list=got)
     return got
 
 
@@ -299,6 +316,12 @@ def main():
         W.QLineEdit, W.QMenu, W.QMessageBox, W.QPlainTextEdit, W.QPushButton, W.QScrollArea, W.QSpinBox,
         W.QSystemTrayIcon, W.QTreeWidget, W.QTreeWidgetItem, W.QVBoxLayout, W.QWidget, W.QStyle, W.QFormLayout,
         W.QSizePolicy, W.QInputDialog)
+    QScroller = W.QScroller
+    TOUCH = getattr(QScroller, "ScrollerGestureType", QScroller).TouchGesture
+
+    def finger(area):
+        """1.1.0: a finger drags the list along (and flicks it), as on a phone."""
+        QScroller.grabGesture(area.viewport() if hasattr(area, "viewport") else area, TOUCH)
 
     app = QApplication(sys.argv)
     app.setApplicationName("ross-sync")
@@ -366,6 +389,15 @@ def main():
         QPushButton#link:hover {{ color: {C['bad']}; text-decoration: underline; }}
         QFrame#list {{ border: 1px solid {C['line']}; border-radius: 8px; background: {C['card']}; }}
         QFrame#row {{ border-top: 1px solid {C['line']}; }}
+        /* 1.1.0: big scroll bars, easy to catch with a finger */
+        QScrollBar:vertical {{ width: 22px; background: {C['card']}; margin: 0; border-left: 1px solid {C['line']}; }}
+        QScrollBar:horizontal {{ height: 22px; background: {C['card']}; margin: 0; border-top: 1px solid {C['line']}; }}
+        QScrollBar::handle:vertical {{ min-height: 56px; background: {C['btnline']}; border-radius: 8px; margin: 3px; }}
+        QScrollBar::handle:horizontal {{ min-width: 56px; background: {C['btnline']}; border-radius: 8px; margin: 3px; }}
+        QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background: {C['main']}; }}
+        QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
+        QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
+        QLineEdit#search {{ padding: 6px 8px; border-radius: 6px; border: 1px solid {C['btnline']}; }}
     """)
 
     # ---------- icons, drawn (no picture files to go missing)
@@ -635,11 +667,22 @@ def main():
             self.resize(560, 560)
             lay = QVBoxLayout(self)
             lay.addWidget(QLabel("Tick the folders and files to keep in sync, both ways:"))
+            # 1.1.0: search the whole of Drive by name (Enter); empty the box to see the folders again
+            self.search = QLineEdit()
+            self.search.setObjectName("search")
+            self.search.setPlaceholderText("Search your Drive: a name or part of one, then Enter")
+            self.search.setClearButtonEnabled(True)
+            self.search.returnPressed.connect(self.find)
+            self.search.textChanged.connect(lambda t: self.folders() if not t.strip() and self.searching else None)
+            lay.addWidget(self.search)
+            self.searching = False
+            self.picked = {}            # path -> (path, is_dir): ticked, kept while searching and browsing
             self.tree = QTreeWidget()
             self.tree.setHeaderHidden(True)
             self.tree.setUniformRowHeights(True)
             self.tree.itemExpanded.connect(self.expand)
             self.tree.itemChanged.connect(self.ticked)
+            finger(self.tree)
             lay.addWidget(self.tree, 1)
             note = QLabel("Google Docs and Sheets made in Google's own editor aren't listed: they can't be synced "
                           "as files. (Download one as a Word file on Drive, and that file can be.)")
@@ -689,7 +732,7 @@ def main():
                     it.setForeground(0, QBrush(QColor(C["dim"])))
                 else:
                     it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                    it.setCheckState(0, Qt.CheckState.Unchecked)
+                    it.setCheckState(0, Qt.CheckState.Checked if p in self.picked else Qt.CheckState.Unchecked)
                 if e["dir"]:
                     it.addChild(QTreeWidgetItem(["…"]))
                 parent.addChild(it)
@@ -702,24 +745,78 @@ def main():
                 it.takeChild(0)
                 self.fill(it, it.data(0, Qt.ItemDataRole.UserRole)[0])
 
-        def ticked(self, _it, _col):
+        def ticked(self, it, _col):
+            d = it.data(0, Qt.ItemDataRole.UserRole)
+            if d and it.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                if it.checkState(0) == Qt.CheckState.Checked:
+                    self.picked[d[0]] = tuple(d)
+                else:
+                    self.picked.pop(d[0], None)
             n = len(self.chosen())
             self.count.setText("%d chosen · synced both ways" % n if n else "Nothing chosen")
             self.add.setEnabled(bool(n))
 
         def chosen(self):
-            got = []
+            # a file or folder inside a ticked folder goes with the folder
+            ps = sorted(self.picked)
+            return [self.picked[p] for p in ps if not any(q != p and self.picked[q][1] and p.startswith(q + "/") for q in ps)]
 
-            def walk(it):
-                for k in range(it.childCount()):
-                    c = it.child(k)
-                    d = c.data(0, Qt.ItemDataRole.UserRole)
-                    if d and c.flags() & Qt.ItemFlag.ItemIsUserCheckable and c.checkState(0) == Qt.CheckState.Checked:
-                        got.append(d)
-                    else:
-                        walk(c)
-            walk(self.tree.invisibleRootItem())
-            return got
+        def folders(self):
+            """Back from a search to the folders."""
+            self.searching = False
+            self.tree.clear()
+            self.fill(self.tree.invisibleRootItem(), "")
+
+        def find(self):
+            """Every folder and file on Drive whose name holds the words typed (capitals and accents ignored)."""
+            import unicodedata
+
+            def fold(t):
+                t = unicodedata.normalize("NFKD", t.casefold())
+                return "".join(c for c in t if not unicodedata.combining(c))
+            words = fold(self.search.text()).split()
+            if not words:
+                self.folders()
+                return
+            self.searching = True
+            self.tree.clear()
+            wait = QTreeWidgetItem(["Searching your Drive… (the first search reads all of it; the next ones are quick)"])
+            self.tree.addTopLevelItem(wait)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            QApplication.processEvents()
+            try:
+                everything = drive_everything()
+            except Exception as e:      # noqa: BLE001
+                QApplication.restoreOverrideCursor()
+                wait.setText(0, "Couldn't search: " + str(e))
+                return
+            QApplication.restoreOverrideCursor()
+            hits = [e for e in everything if all(w in fold(e["name"]) for w in words)]
+            hits.sort(key=lambda e: (not e["dir"], e["name"].lower(), e["path"].lower()))
+            self.tree.clear()
+            self.tree.blockSignals(True)
+            have = {i["drive"] for i in self.cfg["items"]}
+            for e in hits[:2000]:
+                p = e["path"]
+                where = p.rsplit("/", 1)[0] if "/" in p else "My Drive"
+                it = QTreeWidgetItem([e["name"] + "      in " + where])
+                it.setIcon(0, DIR_ICON if e["dir"] else FILE_ICON)
+                it.setToolTip(0, p)
+                it.setData(0, Qt.ItemDataRole.UserRole, (p, e["dir"]))
+                if p in have:
+                    it.setText(0, e["name"] + "   (synced)      in " + where)
+                    it.setForeground(0, QBrush(QColor(C["dim"])))
+                else:
+                    it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    it.setCheckState(0, Qt.CheckState.Checked if p in self.picked else Qt.CheckState.Unchecked)
+                if e["dir"]:
+                    it.addChild(QTreeWidgetItem(["…"]))
+                self.tree.addTopLevelItem(it)
+            self.tree.blockSignals(False)
+            if not hits:
+                self.tree.addTopLevelItem(QTreeWidgetItem(["Nothing on your Drive is called that."]))
+            elif len(hits) > 2000:
+                self.tree.addTopLevelItem(QTreeWidgetItem(["…and %d more: add a word to narrow it." % (len(hits) - 2000)]))
 
         @property
         def other(self):
@@ -807,6 +904,7 @@ def main():
             self.rows.setContentsMargins(0, 0, 0, 0)
             self.rows.setSpacing(0)
             sc = QScrollArea()
+            finger(sc)
             sc.setWidgetResizable(True)
             sc.setFrameShape(QFrame.Shape.NoFrame)
             sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -1015,6 +1113,7 @@ def main():
             head.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             l.addWidget(head)
             log = QPlainTextEdit()
+            finger(log)
             log.setReadOnly(True)
             try:
                 with open(log_path(it), encoding="utf-8") as f:
