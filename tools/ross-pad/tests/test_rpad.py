@@ -831,5 +831,92 @@ def fifth(app):
 
 
 run_session(fifth)
+
+
+# ---- 1.5.0: a working folder
+def sixth(app):
+    CUR[0] = app
+    pump(0.5)
+    W = P("Work")
+    for rel, text in (("Work/a note.md", "# A note\n\nFirst.\n"), ("Work/B 10.txt", "ten\n"), ("Work/B 2.txt", "two\n"),
+                      ("Work/Chapter 1.md", "# Chapter 1\n"), ("Work/Chapter 1/Scene.md", "# Scene\n\nThe jetty.\n"),
+                      ("Work/.hidden.md", "no\n"), ("Work/other.docx", "not a note")):
+        os.makedirs(os.path.dirname(P(rel)), exist_ok=True)
+        with open(P(rel), "w") as f:
+            f.write(text)
+    check(app.workdir == os.path.join(OUT, "Ross-Pad") and os.path.isdir(app.workdir),
+          "until one is chosen, the working folder is ~/Ross-Pad: %s" % app.workdir)
+    app.set_workdir(W)
+    pump(0.4)
+    inw = [d for d in app.list_order() if d.path and d.path.startswith(W + os.sep)]
+    names = [os.path.relpath(d.path, W) for d in inw]
+    check(sorted(names) == ["B 10.txt", "B 2.txt", "Chapter 1.md", os.path.join("Chapter 1", "Scene.md"), "a note.md"],
+          "a folder chosen: its notes listed (not hidden ones, not Word files): %s" % names)
+    check(names.index("B 2.txt") < names.index("B 10.txt"), "in natural order (B 2 before B 10)")
+    sc = next(d for d in inw if d.path.endswith("Scene.md"))
+    check(app.parent_of(sc) is not None and app.parent_of(sc).path.endswith("Chapter 1.md"), "a folder named after a note: its notes under it")
+    unread = [d for d in inw if not d.loaded]
+    check(len(unread) >= len(inw) - 1, "read only when shown (%d of %d not read yet)" % (len(unread), len(inw)))
+    check(app._rows[sc].label.get_text() == "Scene", "named by their first lines all the same: %s" % app._rows[sc].label.get_text())
+    check(app.side_head.get_text() == "WORK", "the list headed by the folder's name: %s" % app.side_head.get_text())
+    app.show_doc(sc)
+    pump(0.2)
+    check(sc.loaded and text_of(sc) == "# Scene\n\nThe jetty.\n", "shown: read")
+    # new notes go into it
+    answer(app, [2])
+    app.new_note()
+    pump(0.2)
+    n = app.current
+    check(n.home == W, "Ctrl+N: the new note belongs in the working folder")
+    type_into(n, "# Harbour list")
+    app.save_current()
+    pump(0.3)
+    check(n.path == os.path.join(W, "Harbour list.md") and os.path.exists(n.path), "Ctrl+S saves it there, no questions: %s" % n.path)
+    u = app.new_tab()
+    app.save_as_dialog()
+    pump(0.3)
+    f = app._dialog.get_current_folder()
+    check(f is not None and f.get_path() == W, "Save As starts in the working folder: %s" % (f.get_path() if f else None))
+    app._dialog.destroy()
+    app.close_doc(u, 1)
+    # notes added or removed by other programs: F5
+    with open(os.path.join(W, "From elsewhere.md"), "w") as fh:
+        fh.write("# From elsewhere\n")
+    os.remove(os.path.join(W, "B 10.txt"))
+    added = app.scan_folder()
+    pump(0.2)
+    paths = {d.path for d in app.docs}
+    check(added == 1 and os.path.join(W, "From elsewhere.md") in paths and os.path.join(W, "B 10.txt") not in paths,
+          "F5: a note added elsewhere listed, one deleted taken off")
+    # another folder
+    W2 = P("Work2")
+    os.makedirs(W2, exist_ok=True)
+    with open(os.path.join(W2, "Other.md"), "w") as fh:
+        fh.write("# Other\n")
+    keep = next(d for d in app.docs if d.path == os.path.join(W, "a note.md"))
+    app.show_doc(keep)
+    keep.buffer.insert(keep.buffer.get_end_iter(), "Unsaved words.", -1)
+    app.show_doc(sc)
+    app.set_workdir(W2)
+    pump(0.3)
+    paths = {d.path for d in app.docs}
+    check(os.path.join(W2, "Other.md") in paths and os.path.join(W, "B 2.txt") not in paths and keep in app.docs,
+          "another folder: its notes listed; the last folder's go, except one with changes not saved")
+    keep.save()
+    shot("working-folder.png")
+
+
+run_session(sixth)
+
+
+def seventh(app):
+    CUR[0] = app
+    pump(0.5)
+    W2 = P("Work2")
+    check(app.workdir == W2 and any(d.path == os.path.join(W2, "Other.md") for d in app.docs),
+          "next time: the same working folder, its notes listed")
+
+
+run_session(seventh)
 print("failures:", len(fails))
 sys.exit(1 if fails else 0)
