@@ -950,8 +950,8 @@ def eighth(app):
     if sp is not None and hasattr(sp, "get_no_spell_check_tag"):
         ns = sp.get_no_spell_check_tag()
         check(b.get_iter_at_offset(text.index("peepaltreepress") + 2).has_tag(ns), "addresses not spell-checked (libspelling 0.4)")
-    else:
-        print("  (this libspelling can't leave addresses out of the spelling check)")
+    elif app.checker is not None:
+        check(app.checker.check_word("peepaltreepress", -1), "the words in addresses not marked as misspelt")
     # right-click menu: on a link
     b.place_cursor(b.get_iter_at_offset(text.index("Peepal Tree") + 2))
     pump(0.1)

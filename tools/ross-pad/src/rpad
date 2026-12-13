@@ -1703,6 +1703,19 @@ class RPad(Gtk.Application):
                 for s_, e_ in ranges:
                     b.apply_tag(ns, b.get_iter_at_offset(s_), b.get_iter_at_offset(e_))
                 sp.invalidate_all()
+            elif self.checker is not None and ranges:
+                # (older libspelling) the words inside addresses known for this session instead
+                seen = getattr(self, "_url_words", set())
+                new = set()
+                for s_, e_ in ranges:
+                    for w in _re_links.findall(r"[^\W\d_]+", text[s_:e_]):
+                        if w not in seen:
+                            new.add(w)
+                if new:
+                    for w in new:
+                        self.checker.ignore_word(w)
+                    self._url_words = seen | new
+                    sp.invalidate_all()
         doc._link_ranges = ranges
         self.link_actions(doc)
         return False
