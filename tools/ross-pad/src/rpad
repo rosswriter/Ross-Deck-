@@ -764,7 +764,13 @@ class RPad(Gtk.Application):
             hbox.append(item)
         hpop.set_child(hbox)
         head_btn.set_popover(hpop)
-        header.pack_start(head_btn)             # (the start side, the narrower: the window still narrows to half a screen)
+        # beside the title, not at a side: GTK gives both sides the wider side's width, so a button there counts twice
+        header.set_title_widget(None)
+        tline = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        head_btn.set_valign(Gtk.Align.CENTER)
+        tline.append(head_btn)
+        tline.append(tbox)
+        header.set_title_widget(tline)
         self.head_btn = head_btn
 
         self.search_entry = Gtk.SearchEntry()
