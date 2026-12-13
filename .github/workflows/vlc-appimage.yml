@@ -41,7 +41,7 @@ jobs:
             apt-get update -qq
             # what any desktop has: X11, OpenGL, fonts, sound, D-Bus
             apt-get install -y -qq --no-install-recommends libgl1 libegl1 libx11-6 libx11-xcb1 libxcb1 libfontconfig1 libfreetype6 \
-              libasound2t64 libglib2.0-0t64 libdbus-1-3 libxkbcommon0 libxkbcommon-x11-0 fonts-dejavu-core xvfb xauth x11-apps imagemagick >/dev/null
+              libasound2t64 libpulse0 libglib2.0-0t64 libdbus-1-3 libxkbcommon0 libxkbcommon-x11-0 fonts-dejavu-core xvfb xauth x11-apps imagemagick >/dev/null
             useradd -m reader
             su reader -c "bash /src/test.sh"
           '

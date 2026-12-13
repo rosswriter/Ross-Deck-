@@ -29,6 +29,8 @@ for mo in /usr/share/locale/*/LC_MESSAGES/vlc.mo; do d=$(dirname "$mo"); mkdir -
 # the libraries they all need, over and over until nothing new turns up, leaving out the exclude list
 curl -fsSL https://raw.githubusercontent.com/AppImageCommunity/pkg2appimage/master/excludelist \
   | sed 's/#.*//; s/[[:space:]]//g' | grep -v '^$' > /work/exclude
+# HarfBuzz comes along after all: VLC's window needs it, and a small desktop (IceWM alone) may not have it
+sed -i '/^libharfbuzz/d' /work/exclude
 # and what a desktop has anyway, and must match its own drivers and sound
 printf '%s\n' libpulse.so.0 libpulse-simple.so.0 libpulsecommon libwayland-client.so.0 libwayland-cursor.so.0 \
   libwayland-egl.so.1 libva.so.2 libva-drm.so.2 libva-x11.so.2 libva-wayland.so.2 libvdpau.so.1 libdbus-1.so.3 \
