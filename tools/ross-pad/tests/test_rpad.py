@@ -28,7 +28,7 @@ loader = importlib.machinery.SourceFileLoader("rpad_app", RPAD)
 spec = importlib.util.spec_from_loader("rpad_app", loader)
 rp = importlib.util.module_from_spec(spec)
 loader.exec_module(rp)
-from gi.repository import GLib, Gtk
+from gi.repository import GLib, Gtk, Gdk
 
 fails = []
 
@@ -918,5 +918,101 @@ def seventh(app):
 
 
 run_session(seventh)
+
+
+# ---- 1.6.0: live web links
+def eighth(app):
+    CUR[0] = app
+    pump(0.5)
+    opened = []
+    rp.open_web = lambda u, w=None: opened.append(u)
+    path = P("Work2/Links.md")
+    with open(path, "w") as f:
+        f.write("# Links\n\nSee https://peepaltreepress.com/books/pynter-bender. And www.bbc.co.uk, then\n"
+                "(https://en.wikipedia.org/wiki/Grenada_(island)) and [Peepal Tree](https://peepaltreepress.com).\n\nNo link here.\n")
+    d = app.open_path(path)
+    app.show_doc(d)
+    pump(0.6)
+    b = d.buffer
+    tag = b.get_tag_table().lookup("rpad-weblink")
+    text = text_of(d)
+    def tagged(sub):
+        i = text.index(sub)
+        it = b.get_iter_at_offset(i)
+        en = b.get_iter_at_offset(i + len(sub) - 1)
+        return it.has_tag(tag) and en.has_tag(tag)
+    check(tagged("https://peepaltreepress.com/books/pynter-bender") and not b.get_iter_at_offset(text.index("pynter-bender.") + 13).has_tag(tag),
+          "an address shown as a link (the full stop after it not part of it)")
+    check(tagged("www.bbc.co.uk") and tagged("https://en.wikipedia.org/wiki/Grenada_(island)") and tagged("[Peepal Tree](https://peepaltreepress.com)"),
+          "www. addresses, brackets inside one, and Markdown links too")
+    check(not b.get_iter_at_offset(text.index("No link")).has_tag(tag), "ordinary words not")
+    sp = getattr(d, "spell", None)
+    if sp is not None and hasattr(sp, "get_no_spell_check_tag"):
+        ns = sp.get_no_spell_check_tag()
+        check(b.get_iter_at_offset(text.index("peepaltreepress") + 2).has_tag(ns), "addresses not spell-checked (libspelling 0.4)")
+    else:
+        print("  (this libspelling can't leave addresses out of the spelling check)")
+    # right-click menu: on a link
+    b.place_cursor(b.get_iter_at_offset(text.index("Peepal Tree") + 2))
+    pump(0.1)
+    g = d._link_group
+    check(g.lookup_action("open").get_enabled() and d._link_here == "https://peepaltreepress.com", "on a link: Open Link and Copy Link Address offered")
+    g.activate_action("open", None)
+    check(opened[-1:] == ["https://peepaltreepress.com"], "Open Link opens it in the browser")
+    b.place_cursor(b.get_iter_at_offset(text.index("No link")))
+    pump(0.1)
+    check(not g.lookup_action("open").get_enabled(), "off a link: not offered")
+    # Ctrl+click
+    it = b.get_iter_at_offset(text.index("www.bbc") + 3)
+    r = d.view.get_iter_location(it)
+    wx, wy = d.view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, r.x + 2, r.y + r.height // 2)
+
+    class FakeClick:
+        def __init__(self, ctrl):
+            self.ctrl, self.claimed = ctrl, False
+        def get_current_event_state(self):
+            return Gdk.ModifierType.CONTROL_MASK if self.ctrl else 0
+        def set_state(self, st):
+            self.claimed = True
+    fc = FakeClick(False)
+    app.link_click(d, fc, wx, wy)
+    check(not fc.claimed and opened[-1] != "https://www.bbc.co.uk", "a plain click just places the cursor")
+    fc = FakeClick(True)
+    app.link_click(d, fc, wx, wy)
+    check(fc.claimed and opened[-1] == "https://www.bbc.co.uk", "Ctrl+click opens it: %s" % opened[-1])
+    # an address pasted over words: a Markdown link
+    b.place_cursor(b.get_end_iter())
+    b.insert_at_cursor("Read Mother Annie's story.")
+    pump(0.2)
+    t2 = text_of(d)
+    i = t2.index("Mother Annie")
+    b.select_range(b.get_iter_at_offset(i), b.get_iter_at_offset(i + len("Mother Annie")))
+    Gdk.Display.get_default().get_clipboard().set("https://example.org/annie")
+    pump(0.2)
+    d.view.emit("paste-clipboard")
+    pump(0.5)
+    check("[Mother Annie](https://example.org/annie)" in text_of(d), "an address pasted over words selected: [words](address)")
+    # the preview: links clickable
+    app.set_preview(True)
+    pump(0.8)
+    pv = app.preview
+    pb = pv.get_buffer()
+    names = []
+    pb.get_tag_table().foreach(lambda t: names.append(t.get_property("name") or ""))
+    links = sorted(n for n in names if n.startswith("link:"))
+    check("link:https://peepaltreepress.com" in links and "link:https://www.bbc.co.uk" in links,
+          "the preview: Markdown links and plain addresses are links (%d)" % len(links))
+    pt = pb.get_text(pb.get_start_iter(), pb.get_end_iter(), False)
+    k = pt.index("Peepal Tree")
+    rr = pv.get_iter_location(pb.get_iter_at_offset(k + 2))
+    px, py = pv.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rr.x + 2, rr.y + rr.height // 2)
+    pv._clicked(None, 1, px, py)
+    check(opened[-1] == "https://peepaltreepress.com", "a click on a link in the preview opens it")
+    shot("links.png")
+    app.set_preview(False)
+    d.save()
+
+
+run_session(eighth)
 print("failures:", len(fails))
 sys.exit(1 if fails else 0)

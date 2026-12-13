@@ -8,7 +8,10 @@ it, beside it); Ctrl+N asks Markdown or Plain Text; a Headings menu (H1, H2, H3)
 type from a list you can edit, and your spelling dictionary a click away; Inter as the text's font.
 1.5.0: a working folder (Ctrl+Shift+F, or the folder button over the list): all its notes listed, new notes saved
 into it with Ctrl+S, Open and Save As starting there; ~/Ross-Pad until you choose another. Notes are read from
-disk only when shown, so a big folder stays light."""
+disk only when shown, so a big folder stays light.
+1.6.0: live web links: addresses (https://…, www.…) and Markdown links shown as links; Ctrl+click one to open it
+in the browser (a plain click in the preview); right-click for Open Link or Copy Link Address; a web address pasted
+over words selected in a Markdown note makes them a link."""
 import gi, json, os, sys
 gi.require_version("Gtk", "4.0")
 gi.require_version("GtkSource", "5")
@@ -30,7 +33,7 @@ import shutil, tempfile
 from xml.sax.saxutils import escape as _esc
 
 APP_ID = "io.github.rpad.Editor"
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 APP_NAME = "Ross Pad"          # 1.2.0: renamed; the command is still rpad, settings still in ~/.config/rpad
 SIDE_MIN, SIDE_DEFAULT, SIDE_STEP = 60, 260, 30      # 1.1.1: the list narrows to 60
 
@@ -176,6 +179,52 @@ def personal_dictionary(lang):
     """The words you've added to the spelling dictionary (Enchant's list, shared with Ross Writer and Ross Note)."""
     d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "enchant")
     return os.path.join(d, "%s.dic" % (lang or "en_GB"))
+
+
+import re as _re_links
+# 1.6.0: web addresses. Ends at a space or a mark around it; full stops, commas and the like at its end aren't part of it
+URL_RE = _re_links.compile(r"""(?:https?://|www\.|mailto:)[^\s<>"'`\]]+""")
+MD_LINK_RE = _re_links.compile(r"\[([^\]\n]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+
+
+def web_target(u):
+    u = u.strip().strip("<>")
+    if u.startswith("www."):
+        return "https://" + u
+    return u
+
+
+def is_web(u):
+    return bool(_re_links.match(r"(?:https?://|www\.|mailto:)\S+$", (u or "").strip().strip("<>")))
+
+
+def links_in(line):
+    """[(start, end, address)] in a line: Markdown links (the whole [words](address)) and web addresses."""
+    out, taken = [], []
+    for m in MD_LINK_RE.finditer(line):
+        if is_web(m.group(2)):
+            out.append((m.start(), m.end(), web_target(m.group(2))))
+            taken.append((m.start(), m.end()))
+    for m in URL_RE.finditer(line):
+        a, b = m.start(), m.end()
+        if any(x <= a < y for x, y in taken):
+            continue
+        u = m.group(0)
+        while u and (u[-1] in ".,;:!?*_" or (u[-1] == ")" and u.count("(") < u.count(")"))):
+            u, b = u[:-1], b - 1
+        if len(u) > 8:
+            out.append((a, b, web_target(u)))
+    return sorted(out)
+
+
+def open_web(uri, window=None):
+    try:
+        Gtk.UriLauncher.new(uri).launch(window, None, lambda *a: None)
+    except Exception:
+        try:
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        except GLib.Error:
+            pass
 
 
 NOTE_ENDINGS = (".md", ".markdown", ".txt")      # 1.5.0: the notes listed from a working folder
@@ -367,7 +416,8 @@ class MdPreview(Gtk.TextView):
     # bold may hold italic and italic bold ("**Ma *Lou***", "*a **b** c*")
     INLINE = _re.compile(r"(\*\*(?:[^*\n]|\*[^*\n]+?\*)+?\*\*(?!\*[^*])|__[^_\n]+?__|<u>.+?</u>|~~[^~\n]+?~~|"
                          r"`[^`\n]+?`|\*(?=[^*\s])(?:\*\*[^*\n]+?\*\*|[^*\n])+?\*(?!\*)|(?<![\w])_[^_\s][^_\n]*?_(?![\w])|"
-                         r"\[[^\]\n]+\]\([^)\n]+\))")
+                         r"\[[^\]\n]+\]\([^)\n]+\)|<(?:https?://|mailto:)[^>\s]+>|"
+                         r"(?<![\w\[/])(?:https?://|www\.)[^\s<>\"'`\]]*[^\s<>\"'`\].,;:!?*_])")
 
     def __init__(self):
         super().__init__()
@@ -381,6 +431,50 @@ class MdPreview(Gtk.TextView):
         self.set_pixels_below_lines(2)
         self._target = None
         self.make_tags(self.get_buffer())
+        # 1.6.0: a click on a link opens it; the pointer a hand over one
+        click = Gtk.GestureClick()
+        click.set_button(1)
+        click.connect("released", self._clicked)
+        self.add_controller(click)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", lambda c, x, y: self.set_cursor_from_name("pointer" if self.link_at(x, y) else "text"))
+        self.add_controller(motion)
+        self.set_has_tooltip(True)
+        self.connect("query-tooltip", self._tip)
+
+    def link_at(self, x, y):
+        bx, by = self.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
+        ok, it = self.get_iter_at_location(bx, by)
+        if not ok:
+            return None
+        for tag in it.get_tags():
+            name = tag.get_property("name") or ""
+            if name.startswith("link:"):
+                return name[5:]
+        return None
+
+    def _clicked(self, g, n, x, y):
+        b = self.get_buffer()
+        if b.get_has_selection():
+            return
+        u = self.link_at(x, y)
+        if u:
+            open_web(u, self.get_root())
+
+    def _tip(self, w, x, y, kb, tip):
+        u = self.link_at(x, y)
+        if not u:
+            return False
+        tip.set_text("%s\n(click to open)" % u)
+        return True
+
+    def link_tag(self, url):
+        b = self.buf()
+        name = "link:" + url
+        tag = b.get_tag_table().lookup(name)
+        if tag is None:
+            tag = b.create_tag(name)
+        return name
 
     def make_tags(self, b):
         """The styles the Markdown is drawn with, in a buffer (the preview's own, or one to print)."""
@@ -491,6 +585,22 @@ class MdPreview(Gtk.TextView):
                 inner, extra = tok[1:-1], ["code"]
             elif tok.startswith("["):
                 inner, extra = tok[1:tok.index("]")], ["link"]
+                url = tok[tok.index("](") + 2:-1].split()[0] if "](" in tok else ""
+                if url:
+                    extra = ["link", self.link_tag(web_target(url))]
+            elif tok.startswith("<") and not tok.startswith("<u>"):
+                inner = tok[1:-1]
+                extra = ["link", self.link_tag(web_target(inner))]
+            elif tok.startswith(("http://", "https://", "www.")):
+                u = tok
+                while u.endswith(")") and u.count("(") < u.count(")"):
+                    u = u[:-1]
+                inner, extra = u, ["link", self.link_tag(web_target(u))]
+                if len(u) < len(tok):
+                    b.insert_with_tags_by_name(b.get_end_iter(), inner, *(tags + extra))
+                    b.insert_with_tags_by_name(b.get_end_iter(), tok[len(u):], *tags)
+                    pos = m.end()
+                    continue
             else:
                 inner, extra = tok[1:-1], ["italic"]
             if extra[0] in ("code", "link"):
@@ -1046,6 +1156,7 @@ class RPad(Gtk.Application):
         if not path and doc.kind == "md":                # a new document is Markdown: coloured as Markdown
             doc.buffer.set_language(GtkSource.LanguageManager.get_default().get_language("markdown"))
         doc.buffer.connect_after("insert-text", self.maybe_correct)
+        self.setup_links(doc)                           # 1.6.0: live web links
         if after is not None and after in self.docs:
             block = [after] + self.descendants(after)
             self.docs.insert(max(self.docs.index(d) for d in block) + 1, doc)
@@ -1070,6 +1181,7 @@ class RPad(Gtk.Application):
         if not doc.loaded:                              # 1.5.0: read when first shown
             doc.ensure_loaded()
             self.update_row(doc)
+            self.mark_links(doc)
         self.current = doc
         self.stack.set_visible_child(doc.scroller)
         row = self._rows.get(doc)
@@ -1512,6 +1624,185 @@ class RPad(Gtk.Application):
         pop.set_has_arrow(False)
         pop.connect("closed", lambda p: GLib.idle_add(lambda: (p.unparent(), False)[1]))
         pop.popup()
+
+    # ---------------------------------------------------------------- 1.6.0: live web links
+    def setup_links(self, doc):
+        b, v = doc.buffer, doc.view
+        tag = b.create_tag("rpad-weblink", underline=Pango.Underline.SINGLE, foreground="#1c71d8")
+        tag.set_priority(b.get_tag_table().get_size() - 1)
+        doc._links_due = 0
+        b.connect("changed", lambda *_: self.links_soon(doc))
+        b.connect("notify::cursor-position", lambda *_: self.link_actions(doc))
+        click = Gtk.GestureClick()
+        click.set_button(1)
+        click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        click.connect("pressed", lambda g, n, x, y: self.link_click(doc, g, x, y))
+        v.add_controller(click)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", lambda c, x, y: self.link_hover(doc, c, x, y))
+        v.add_controller(motion)
+        v.set_has_tooltip(True)
+        v.connect("query-tooltip", lambda w, x, y, kb, tip: self.link_tip(doc, x, y, tip))
+        v.connect("paste-clipboard", lambda w: self.paste_link(doc, w))
+        group = Gio.SimpleActionGroup()
+        for name, fn in (("open", lambda *_: self.link_do(doc, "open")), ("copy", lambda *_: self.link_do(doc, "copy"))):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", fn)
+            a.set_enabled(False)
+            group.add_action(a)
+        v.insert_action_group("link", group)
+        doc._link_group = group
+        self.set_view_menu(doc)
+        if doc.loaded:
+            self.mark_links(doc)
+
+    def set_view_menu(self, doc):
+        """The right-click menu: Open Link, Copy Link Address (on a link), then spelling's."""
+        menu = Gio.Menu()
+        sec = Gio.Menu()
+        for label, act in (("Open Link", "link.open"), ("Copy Link Address", "link.copy")):
+            item = Gio.MenuItem.new(label, act)
+            item.set_attribute_value("hidden-when", GLib.Variant.new_string("action-disabled"))
+            sec.append_item(item)
+        menu.append_section(None, sec)
+        sp = getattr(doc, "spell", None)
+        if sp is not None:
+            menu.append_section(None, sp.get_menu_model())
+        doc.view.set_extra_menu(menu)
+
+    def links_soon(self, doc):
+        if doc._links_due:
+            return
+        doc._links_due = GLib.timeout_add(350, lambda: self.mark_links(doc))
+
+    def mark_links(self, doc):
+        """Web addresses and Markdown links in the text underlined in blue."""
+        doc._links_due = 0
+        if doc.window is None or not doc.loaded:
+            return False
+        b = doc.buffer
+        a, z = b.get_bounds()
+        b.remove_tag_by_name("rpad-weblink", a, z)
+        ranges = []
+        text = b.get_text(a, z, False) if b.get_char_count() <= 400000 else ""
+        if "://" in text or "www." in text or "mailto:" in text:
+            off = 0
+            for line in text.split("\n"):
+                if "://" in line or "www." in line or "mailto:" in line:
+                    for s_, e_, _u in links_in(line):
+                        b.apply_tag_by_name("rpad-weblink", b.get_iter_at_offset(off + s_), b.get_iter_at_offset(off + e_))
+                        ranges.append((off + s_, off + e_))
+                off += len(line) + 1
+        # addresses aren't words: not underlined as misspelt
+        sp = getattr(doc, "spell", None)
+        if sp is not None and ranges != getattr(doc, "_link_ranges", []):
+            get = getattr(sp, "get_no_spell_check_tag", None)       # (libspelling 0.4 and later)
+            ns = get() if get is not None else None
+            if ns is not None:
+                b.remove_tag(ns, a, z)
+                for s_, e_ in ranges:
+                    b.apply_tag(ns, b.get_iter_at_offset(s_), b.get_iter_at_offset(e_))
+                sp.invalidate_all()
+        doc._link_ranges = ranges
+        self.link_actions(doc)
+        return False
+
+    def link_at_iter(self, doc, it):
+        if it is None:
+            return None
+        ls = it.copy()
+        ls.set_line_offset(0)
+        le = ls.copy()
+        if not le.ends_line():
+            le.forward_to_line_end()
+        line = doc.buffer.get_text(ls, le, False)
+        col = it.get_line_offset()
+        for s_, e_, u in links_in(line):
+            if s_ <= col < e_ or (col == e_ and col > s_ and it.ends_line()):
+                return u
+        return None
+
+    def link_under(self, doc, x, y):
+        v = doc.view
+        bx, by = v.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
+        ok, it = v.get_iter_at_location(bx, by)
+        if not ok:
+            return None
+        r = v.get_iter_location(it)
+        if bx > r.x + r.width + 8 and it.ends_line():       # past the end of the line: not on it
+            return None
+        return self.link_at_iter(doc, it)
+
+    def link_click(self, doc, g, x, y):
+        st = g.get_current_event_state()
+        if not (st & Gdk.ModifierType.CONTROL_MASK):
+            return
+        u = self.link_under(doc, x, y)
+        if u:
+            g.set_state(Gtk.EventSequenceState.CLAIMED)
+            open_web(u, self.window)
+            self.status.set_text("Opening %s" % u)
+
+    def link_hover(self, doc, c, x, y):
+        ctrl = bool(c.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK)
+        doc.view.set_cursor_from_name("pointer" if ctrl and self.link_under(doc, x, y) else "text")
+
+    def link_tip(self, doc, x, y, tip):
+        u = self.link_under(doc, x, y)
+        if not u:
+            return False
+        tip.set_text("%s\nCtrl+click to open (or right-click: Open Link)" % u)
+        return True
+
+    def link_actions(self, doc):
+        g = getattr(doc, "_link_group", None)
+        if g is None:
+            return
+        b = doc.buffer
+        u = self.link_at_iter(doc, b.get_iter_at_mark(b.get_insert())) if doc.loaded else None
+        doc._link_here = u
+        for name in ("open", "copy"):
+            g.lookup_action(name).set_enabled(bool(u))
+
+    def link_do(self, doc, what):
+        u = getattr(doc, "_link_here", None)
+        if not u:
+            return
+        if what == "open":
+            open_web(u, self.window)
+            self.status.set_text("Opening %s" % u)
+        else:
+            Gdk.Display.get_default().get_clipboard().set(u)
+            self.status.set_text("Copied %s" % u)
+
+    def paste_link(self, doc, view):
+        """A web address pasted over words selected, in a Markdown note: [words](address)."""
+        b = doc.buffer
+        if not b.get_has_selection() or self.kind_of(doc) != "md":
+            return
+        clip = view.get_clipboard()
+        view.stop_emission_by_name("paste-clipboard")
+
+        def got(cb, res):
+            try:
+                text = cb.read_text_finish(res) or ""
+            except GLib.Error:
+                text = ""
+            if not b.get_has_selection():
+                if text:
+                    b.insert_at_cursor(text)
+                return
+            s_, e_ = b.get_selection_bounds()
+            words = b.get_text(s_, e_, False)
+            b.begin_user_action()
+            b.delete(s_, e_)
+            if is_web(text) and "\n" not in words and "](" not in words:
+                b.insert_at_cursor("[%s](%s)" % (words, text.strip()))
+                self.status.set_text("Linked “%s” to %s" % (words, text.strip()))
+            else:
+                b.insert_at_cursor(text)
+            b.end_user_action()
+        clip.read_text_async(None, got)
 
     # ---------------------------------------------------------------- 1.5.0: the working folder
     def choose_folder(self):
@@ -2558,6 +2849,8 @@ class RPad(Gtk.Application):
             return
         doc.spell = Spelling.TextBufferAdapter.new(doc.buffer, self.checker)
         doc.view.set_extra_menu(doc.spell.get_menu_model())
+        if getattr(doc, "_link_group", None) is not None:
+            self.set_view_menu(doc)
         doc.view.insert_action_group("spelling", doc.spell)
         doc.spell.set_enabled(self.spell_on)
 
