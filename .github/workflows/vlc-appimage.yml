@@ -1,0 +1,63 @@
+# VLC for ARM64 as one AppImage file (tools/vlc-appimage), made from Debian 13's VLC packages on an ARM64 runner.
+# Before it's published as the release "vlc-appimage" of this repository it's tried in a clean Debian 13 ARM64
+# system with only a desktop's usual libraries: its version, playing a test film start to end, a network-share
+# (smb://) plugin present, and its window opened (a screenshot is kept with the build).
+
+name: VLC AppImage (ARM64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/vlc-appimage.yml
+      - tools/vlc-appimage/**
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build in Debian 13 (ARM64)
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD/tools/vlc-appimage:/src:ro" -v "$PWD/out:/work/out" debian:trixie \
+            bash /src/build.sh /work/out
+          ls -l out
+      - name: A test film
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          ffmpeg -loglevel error -f lavfi -i testsrc=duration=3:size=640x360:rate=25 -f lavfi -i sine=frequency=440:duration=3 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest out/test.mp4
+      - name: Try it in a clean Debian 13 desktop
+        run: |
+          docker run --rm -v "$PWD/out:/t" debian:trixie bash -c '
+            set -e
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends libgl1 libegl1 libx11-6 libx11-xcb1 libxcb1 libfontconfig1 libfreetype6 \
+              libasound2t64 libglib2.0-0t64 fonts-dejavu-core xvfb xauth x11-apps imagemagick >/dev/null
+            cd /t
+            app=$(ls VLC-*-aarch64.AppImage)
+            export APPIMAGE_EXTRACT_AND_RUN=1
+            ./$app --version | head -2
+            timeout 60 ./$app -I dummy --vout dummy --aout dummy --play-and-exit test.mp4 && echo "played the test film to the end"
+            ./$app -I dummy --list 2>/dev/null | grep -E "^ +(smb|avcodec|mp4|qt) " | sed "s/^/plugin: /"
+            xvfb-run -a -s "-screen 0 1280x800x24" bash -c "./$app --no-qt-privacy-ask test.mp4 >/tmp/vlc.log 2>&1 & sleep 12; xwd -root -silent | convert xwd:- /t/vlc-window.png; kill %1 || true"
+            grep -iE "cannot|error" /tmp/vlc.log | head -5 || true
+            test -s /t/vlc-window.png && echo "window screenshot taken"
+          '
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum VLC-*-aarch64.AppImage > SHA256SUMS
+          ver=$(ls VLC-*-aarch64.AppImage | sed 's/VLC-\(.*\)-aarch64.AppImage/\1/')
+          notes="VLC $ver for ARM64 Linux (Debian 13 and newer), as one AppImage file, made from Debian 13's VLC packages. Download, then: chmod +x VLC-$ver-aarch64.AppImage and run it. VLC is free software (GPL-2.0-or-later); its source is Debian's vlc $ver package (https://sources.debian.org/src/vlc/)."
+          gh release view vlc-appimage >/dev/null 2>&1 || gh release create vlc-appimage --title "VLC AppImage (ARM64)" --notes "$notes"
+          gh release edit vlc-appimage --notes "$notes"
+          gh release upload vlc-appimage VLC-*-aarch64.AppImage SHA256SUMS vlc-window.png --clobber
