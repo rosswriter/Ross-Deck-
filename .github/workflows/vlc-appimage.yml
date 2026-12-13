@@ -35,20 +35,27 @@ jobs:
       - name: Try it in a clean Debian 13 desktop
         run: |
           docker run --rm -v "$PWD/out:/t" debian:trixie bash -c '
-            set -e
+            set -eo pipefail
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
+            # what any desktop has: X11, OpenGL, fonts, sound, D-Bus
             apt-get install -y -qq --no-install-recommends libgl1 libegl1 libx11-6 libx11-xcb1 libxcb1 libfontconfig1 libfreetype6 \
-              libasound2t64 libglib2.0-0t64 fonts-dejavu-core xvfb xauth x11-apps imagemagick >/dev/null
+              libasound2t64 libglib2.0-0t64 libdbus-1-3 libxkbcommon0 libxkbcommon-x11-0 fonts-dejavu-core xvfb xauth x11-apps imagemagick >/dev/null
             cd /t
             app=$(ls VLC-*-aarch64.AppImage)
             export APPIMAGE_EXTRACT_AND_RUN=1
-            ./$app --version | head -2
-            timeout 60 ./$app -I dummy --vout dummy --aout dummy --play-and-exit test.mp4 && echo "played the test film to the end"
-            ./$app -I dummy --list 2>/dev/null | grep -E "^ +(smb|avcodec|mp4|qt) " | sed "s/^/plugin: /"
-            xvfb-run -a -s "-screen 0 1280x800x24" bash -c "./$app --no-qt-privacy-ask test.mp4 >/tmp/vlc.log 2>&1 & sleep 12; xwd -root -silent | convert xwd:- /t/vlc-window.png; kill %1 || true"
-            grep -iE "cannot|error" /tmp/vlc.log | head -5 || true
-            test -s /t/vlc-window.png && echo "window screenshot taken"
+            ./$app --version > ver.txt 2>&1 || { cat ver.txt; exit 1; }
+            grep -q "^VLC media player" ver.txt || { cat ver.txt; exit 1; }
+            head -1 ver.txt
+            timeout 60 ./$app -I dummy --vout dummy --aout dummy --play-and-exit test.mp4 > play.txt 2>&1 || { tail -20 play.txt; exit 1; }
+            echo "played the test film to the end"
+            ./$app -I dummy --list > list.txt 2>/dev/null || true
+            for m in smb avcodec mp4 qt xcb_x11 gl; do grep -qE "^ +$m " list.txt || { echo "MISSING plugin $m"; exit 1; }; echo "plugin: $m"; done
+            xvfb-run -a -s "-screen 0 1280x800x24" bash -c "./$app --no-qt-privacy-ask --loop test.mp4 >/tmp/vlc.log 2>&1 & sleep 15; xwd -root -silent | convert xwd:- /t/vlc-window.png; kill -0 %1 || { echo VLC_EXITED; cat /tmp/vlc.log | tail -20; exit 1; }; kill %1"
+            colours=$(convert /t/vlc-window.png -format "%k" info:)
+            echo "window screenshot: $colours colours"
+            [ "$colours" -gt 50 ] || { echo "the screen is blank"; exit 1; }
+            rm -f ver.txt play.txt list.txt
           '
       - name: Publish
         env:
