@@ -132,7 +132,7 @@ def first(app):
         app.resize_side(-rp.SIDE_STEP)
     pump(0.3)
     check(rp.SIDE_MIN <= app.paned.get_position() <= rp.SIDE_MIN + 12, "never narrower than about %d (%d)" % (rp.SIDE_MIN, app.paned.get_position()))
-    check(app.window.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 480,
+    check(app.window.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 540,      # 1.4.0: 540 (H in the top bar): half of 1080
           "1.1.1: the window narrows to half a screen (at least as narrow as %d)" % app.window.measure(Gtk.Orientation.HORIZONTAL, -1)[0])
     app.paned.set_position(60)
     pump(0.4)
@@ -391,7 +391,7 @@ def first(app):
     pump(0.6)
     check("h2" in tags_at("Later"), "it follows as you type")
     w = app.window
-    check(w.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 480, "with the preview, the window still narrows to half a screen (%d)"
+    check(w.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 540, "with the preview, the window still narrows to half a screen (%d)"
           % w.measure(Gtk.Orientation.HORIZONTAL, -1)[0])
     vw = app.vsplit.get_width()
     app.vsplit.set_position(int(vw * 0.3))
