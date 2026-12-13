@@ -7,7 +7,7 @@ app=$(ls VLC-*-aarch64.AppImage)
 export APPIMAGE_EXTRACT_AND_RUN=1 HOME=/tmp/home
 mkdir -p "$HOME"
 ./$app --version > /tmp/ver.txt 2>&1 || { cat /tmp/ver.txt; exit 1; }
-grep -q "^VLC media player" /tmp/ver.txt || { cat /tmp/ver.txt; exit 1; }
+grep -q "^VLC version" /tmp/ver.txt || { cat /tmp/ver.txt; exit 1; }
 head -1 /tmp/ver.txt
 timeout 60 ./$app -I dummy --vout dummy --aout dummy --play-and-exit test.mp4 > /tmp/play.txt 2>&1 || { tail -20 /tmp/play.txt; exit 1; }
 echo "played the test film to the end"
