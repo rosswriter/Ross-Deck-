@@ -646,5 +646,190 @@ def third(app):
 run_session(third)
 s = json.load(open(os.path.join(OUT, "cfg", "rpad", "session.json")))
 check(s.get("first_line_names") is True, "naming by first line kept")
+
+
+# ---- 1.4.0: new notes (Markdown or plain text), new entries in the tree, headings menu, corrections, Inter
+def answer(app, pick):
+    """Questions answered at once, as if a button were pressed (pick None: the default)."""
+    def ask(title, body, buttons, then, cancel=0, default=None):
+        app.last_question = (title, body, buttons)
+        if then is not None:
+            then(default if pick[0] is None else pick[0])
+    app.ask = ask
+
+
+def type_into(doc, text):
+    for ch in text:
+        doc.buffer.insert_at_cursor(ch, -1)
+        pump(0.02)
+    pump(0.2)
+
+
+def text_of(doc):
+    a, b = doc.buffer.get_bounds()
+    return doc.buffer.get_text(a, b, False)
+
+
+def fourth(app):
+    CUR[0] = app
+    for rel, text in (("Saga/Chapter 1 - Kanvi.md", "# Chapter 1\n\nThe boats came in at dusk.\n"),
+                      ("Saga/notes.txt", "St David's, not St George's.\n")):
+        os.makedirs(os.path.dirname(P(rel)), exist_ok=True)
+        with open(P(rel), "w") as f:
+            f.write(text)
+    app.window.set_default_size(1240, 800)
+    pump(0.5)
+    pick = [None]
+    answer(app, pick)
+    # Inter
+    css = app.font_provider.to_string()
+    check("Inter" in css and not app.docs[0].view.get_monospace(), "the text in Inter, not a typewriter font: %s" % css.strip()[:80])
+    # Ctrl+N: Markdown or plain text
+    pick[0] = 1
+    n0 = len(app.docs)
+    app.new_note()
+    pump(0.3)
+    t = app.docs[-1]
+    check(len(app.docs) == n0 + 1 and t.kind == "txt" and app.save_type == "txt" and t.buffer.get_language() is None,
+          "Ctrl+N, Plain Text: a .txt note (%s)" % app.last_question[2])
+    pick[0] = None
+    app.new_note()
+    pump(0.3)
+    check(app.docs[-1].kind == "txt", "Enter takes the one chosen last time (plain text)")
+    pick[0] = 2
+    app.new_note()
+    pump(0.3)
+    m = app.docs[-1]
+    check(m.kind == "md" and m.buffer.get_language() is not None and m.buffer.get_language().get_id() == "markdown",
+          "Ctrl+N, Markdown: a .md note")
+    for d in list(app.docs):
+        if not d.path:
+            app.close_doc(d, 1)
+    # headings from the top bar
+    hb = app.head_btn
+    items = []
+    k = hb.get_popover().get_child().get_first_child()
+    while k is not None:
+        items.append(k.get_child().get_first_child().get_text())
+        k = k.get_next_sibling()
+    check(items == ["Heading 1", "Heading 2", "Heading 3", "Normal Text"], "a Headings menu at the top: %s" % items)
+    # the tree: entries below and under
+    ch1 = app.open_path(P("Saga/Chapter 1 - Kanvi.md"))
+    notes = app.open_path(P("Saga/notes.txt"))
+    pump(0.3)
+    below = app.new_entry_below(ch1)
+    type_into(below, "# Scene at the jetty\n\nThe tide.")
+    order = app.list_order()
+    check(order.index(below) == order.index(ch1) + 1 and app.folder_of(below) == P("Saga"),
+          "New Entry Below: just after it, in its folder")
+    app.show_doc(below)
+    app.save_current()
+    pump(0.3)
+    check(below.path == P("Saga/Scene at the jetty.md") and os.path.exists(below.path),
+          "Ctrl+S saves it there, named by its first line, no questions: %s" % below.path)
+    kid = app.new_child_entry(ch1)
+    type_into(kid, "# The boats\n\nNets.")
+    app.show_doc(kid)
+    app.save_current()
+    pump(0.3)
+    check(kid.path == P("Saga/Chapter 1 - Kanvi/The boats.md") and os.path.exists(kid.path),
+          "New Child Entry: saved in a folder named after its document: %s" % kid.path)
+    order = app.list_order()
+    check(order.index(kid) == order.index(ch1) + 1 and app.depth(kid) == 1 and app.parent_of(kid) is ch1,
+          "listed under it, one step in")
+    check(app._rows[kid].get_child().get_margin_start() > app._rows[ch1].get_child().get_margin_start(),
+          "indented in the list (%d)" % app._rows[kid].get_child().get_margin_start())
+    grand = app.new_child_entry(kid)
+    type_into(grand, "Ma Lou's boat")
+    app.show_doc(grand)
+    app.save_current()
+    pump(0.3)
+    check(grand.path == P("Saga/Chapter 1 - Kanvi/The boats/Ma Lou's boat.md") and app.depth(grand) == 2,
+          "an entry under an entry: %s" % grand.path)
+    again = app.new_entry_below(kid)
+    type_into(again, "# The boats")
+    app.show_doc(again)
+    app.save_current()
+    pump(0.3)
+    check(again.path == P("Saga/Chapter 1 - Kanvi/The boats 2.md") and app.list_order().index(again) == app.list_order().index(grand) + 1,
+          "a name taken: a number added (%s); below an entry with its own: after them" % os.path.basename(again.path or ""))
+    ntxt = app.new_entry_below(notes)
+    check(ntxt.kind == "txt", "an entry below a .txt is plain text too")
+    app.close_doc(ntxt, 1)
+    unsaved = app.new_tab(kind="md")
+    answer(app, [0])
+    check(app.new_child_entry(unsaved) is None and app.last_question[0] == "Save it first",
+          "an entry under a document not saved yet: asks for it to be saved first")
+    answer(app, pick)
+    app.close_doc(unsaved, 1)
+    infolder = app.new_entry_in(P("Saga"))
+    check(app.folder_of(infolder) == P("Saga") and app.depth(infolder) == 0, "a folder's New Entry in This Folder")
+    app.close_doc(infolder, 1)
+    pump(0.3)
+    shot("tree-entries.png")
+    # renamed: its entries' folder follows
+    app.rename_doc(ch1, "Chapter One", file_too=True)
+    pump(0.3)
+    check(ch1.path == P("Saga/Chapter One.md") and kid.path == P("Saga/Chapter One/The boats.md") and os.path.exists(kid.path)
+          and app.parent_of(kid) is ch1, "renamed: its entries' folder renamed with it (%s)" % kid.path)
+    # corrections as you type
+    w = app.new_tab(kind="md")
+    app.show_doc(w)
+    type_into(w, "teh boat ")
+    check(text_of(w) == "the boat ", "teh → the as you type: %r" % text_of(w))
+    type_into(w, "Teh tide, ")
+    check(text_of(w).endswith("The tide, "), "a capital kept: %r" % text_of(w))
+    type_into(w, "dont.")
+    check(text_of(w).endswith("don't."), "dont → don't: %r" % text_of(w))
+    w.buffer.undo()
+    pump(0.2)
+    check(text_of(w).endswith("dont."), "Ctrl+Z takes the correction back: %r" % text_of(w)[-12:])
+    app.set_autocorrect(False)
+    type_into(w, " teh ")
+    check(text_of(w).endswith(" teh "), "off: left as typed")
+    app.set_autocorrect(True)
+    win = app.add_correction_dialog()
+    pump(0.2)
+    g = win.get_child()
+    e1, e2 = g.get_child_at(1, 0), g.get_child_at(1, 1)
+    e1.set_text("kanvi"); e2.set_text("Kanvi")
+    e2.emit("activate")
+    pump(0.2)
+    type_into(w, "in kanvi ")
+    check(text_of(w).endswith("in Kanvi "), "Add a Correction: used at once: %r" % text_of(w)[-10:])
+    app.open_corrections()
+    cd = app.current
+    check(cd.path == rp.corrections_path() and "teh -> the" in text_of(cd), "Edit My Corrections opens the list here")
+    cd.buffer.insert(cd.buffer.get_end_iter(), "boath -> both\n", -1)
+    app.save_current()
+    pump(0.2)
+    type_into(w, "boath ")
+    check(text_of(w).endswith("both "), "the list edited and saved: used at once")
+    app.open_dictionary()
+    dd = app.current
+    check(dd.path == rp.personal_dictionary(app.spell_lang), "Edit My Spelling Dictionary opens it: %s" % dd.path)
+    pump(0.3)
+    app.show_doc(w)
+    shot("corrections.png")
+    for d in list(app.docs):
+        if not d.path:
+            app.close_doc(d, 1)
+
+
+run_session(fourth)
+
+
+def fifth(app):
+    CUR[0] = app
+    pump(0.6)
+    ch1 = next((d for d in app.docs if d.path == P("Saga/Chapter One.md")), None)
+    kid = next((d for d in app.docs if d.path == P("Saga/Chapter One/The boats.md")), None)
+    check(ch1 is not None and kid is not None and app.parent_of(kid) is ch1 and app.depth(kid) == 1,
+          "reopened next time: the entries still under their document")
+    s2 = json.load(open(os.path.join(OUT, "cfg", "rpad", "session.json")))
+    check(s2.get("autocorrect") is True and s2.get("save_type") == "md", "settings kept")
+
+
+run_session(fifth)
 print("failures:", len(fails))
 sys.exit(1 if fails else 0)

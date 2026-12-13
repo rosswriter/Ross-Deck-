@@ -2,7 +2,10 @@
 """Ross Pad (run as rpad): a lightweight Markdown and text editor. 1.1.0: the open documents as a tree down the left (grouped by folder),
 beside the text, with a divider to drag (or Ctrl+[ and Ctrl+]) to resize the list, and a session that reopens
 your documents until you close them. 1.3.0: documents dragged into another order (or folder: the file moves),
-Move Up / Move Down, Rename (F2) or each named by its first line, and Print Preview (Ctrl+Shift+O)."""
+Move Up / Move Down, Rename (F2) or each named by its first line, and Print Preview (Ctrl+Shift+O).
+1.4.0: right-click a document for New Entry Below or New Child Entry (its children are kept in a folder named after
+it, beside it); Ctrl+N asks Markdown or Plain Text; a Headings menu (H1, H2, H3) at the top; corrections as you
+type from a list you can edit, and your spelling dictionary a click away; Inter as the text's font."""
 import gi, json, os, sys
 gi.require_version("Gtk", "4.0")
 gi.require_version("GtkSource", "5")
@@ -24,7 +27,7 @@ import shutil, tempfile
 from xml.sax.saxutils import escape as _esc
 
 APP_ID = "io.github.rpad.Editor"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 APP_NAME = "Ross Pad"          # 1.2.0: renamed; the command is still rpad, settings still in ~/.config/rpad
 SIDE_MIN, SIDE_DEFAULT, SIDE_STEP = 60, 260, 30      # 1.1.1: the list narrows to 60
 
@@ -44,6 +47,137 @@ def tilde(path):
     return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
 
 
+# 1.4.0: corrections made as you type: "wrong -> right", one to a line, in ~/.config/rpad/corrections.txt
+CORRECTIONS_START = """# Ross Pad: corrections made as you type. One to a line:  wrong -> right
+# A capital at the start is kept (Teh -> The). Lines starting with # are notes. Save this file to use it at once.
+abotu -> about
+abscence -> absence
+accomodate -> accommodate
+acheive -> achieve
+accross -> across
+adn -> and
+agian -> again
+alot -> a lot
+allready -> already
+alwasy -> always
+apparantly -> apparently
+arguement -> argument
+basicly -> basically
+becasue -> because
+becuase -> because
+beggining -> beginning
+beleive -> believe
+calender -> calendar
+cant -> can't
+collegue -> colleague
+comming -> coming
+commitee -> committee
+completly -> completely
+couldnt -> couldn't
+definately -> definitely
+didnt -> didn't
+doesnt -> doesn't
+dont -> don't
+embarass -> embarrass
+enviroment -> environment
+existance -> existence
+familar -> familiar
+finaly -> finally
+foriegn -> foreign
+freind -> friend
+goverment -> government
+gaurd -> guard
+hadnt -> hadn't
+hasnt -> hasn't
+havent -> haven't
+hte -> the
+i -> I
+immediatly -> immediately
+independant -> independent
+isnt -> isn't
+itll -> it'll
+ive -> I've
+knowlege -> knowledge
+lenght -> length
+mispell -> misspell
+neccessary -> necessary
+noticable -> noticeable
+occured -> occurred
+occurence -> occurrence
+ommission -> omission
+peice -> piece
+posession -> possession
+prefered -> preferred
+recieve -> receive
+recomend -> recommend
+reccomend -> recommend
+refered -> referred
+relevent -> relevant
+remeber -> remember
+seperate -> separate
+shouldnt -> shouldn't
+similiar -> similar
+sieze -> seize
+succesful -> successful
+suprise -> surprise
+taht -> that
+teh -> the
+thats -> that's
+theyre -> they're
+thier -> their
+tommorow -> tomorrow
+tomorow -> tomorrow
+truely -> truly
+untill -> until
+wasnt -> wasn't
+wierd -> weird
+whereever -> wherever
+whihc -> which
+wich -> which
+wont -> won't
+wouldnt -> wouldn't
+youre -> you're
+"""
+
+
+def corrections_path():
+    return os.path.join(config_dir(), "corrections.txt")
+
+
+def load_corrections():
+    """{wrong (lower case): right}; the list is made with common slips the first time."""
+    path = corrections_path()
+    if not os.path.exists(path):
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(CORRECTIONS_START)
+        except OSError:
+            pass
+    out = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "->" not in line:
+                    continue
+                a, b = line.split("->", 1)
+                a, b = a.strip(), b.strip()
+                if a and b and a != b:
+                    out[a.lower()] = b
+    except OSError:
+        pass
+    return out
+
+
+def personal_dictionary(lang):
+    """The words you've added to the spelling dictionary (Enchant's list, shared with Ross Writer and Ross Note)."""
+    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "enchant")
+    return os.path.join(d, "%s.dic" % (lang or "en_GB"))
+
+
+TEXT_FONT = "Inter"     # 1.4.0: the text's font (Inter Variable too), else the desktop's sans-serif
+
+
 class Document:
     count = 0
 
@@ -61,7 +195,7 @@ class Document:
         self.view.set_indent_width(4)
         self.view.set_tab_width(4)
         self.view.set_insert_spaces_instead_of_tabs(True)
-        self.view.set_monospace(True)
+        self.view.set_monospace(False)       # 1.4.0: Inter (see apply_font)
         self.view.set_wrap_mode(Gtk.WrapMode.NONE)
         self.view.add_css_class("rpad-text")
         self.scroller = Gtk.ScrolledWindow()
@@ -72,6 +206,9 @@ class Document:
         self.window = None
         self._loading = False
         self.custom = None                  # 1.3.0: a name you gave it (Rename); None: its first line, or the file's
+        self.kind = "md"                    # 1.4.0: "md" or "txt", for one not saved yet
+        self.home = None                    # 1.4.0: the folder a new entry belongs in (saved there by Ctrl+S)
+        self.parent = None                  # 1.4.0: the document a new child entry is under, until saved
         if path:
             self.load(path)
         self.buffer.connect("changed", self.changed)
@@ -511,6 +648,13 @@ paned.rpad-split > separator:hover, paned.rpad-split > separator.wide:hover {
 .rpad-preview-bg { background-color: #8a8a8a; }
 .rpad-sheet { box-shadow: 0 2px 8px rgba(0,0,0,0.45); }
 .rpad-side row:selected .rpad-close { color: #ffffff; opacity: 0.85; }
+.rpad-side row:selected popover label, .rpad-side row:selected popover check { color: @theme_fg_color; }   /* 1.4.0: the right-click menu's words not white on the chosen row */
+.rpad-hbtn { font-weight: 800; min-width: 18px; padding-left: 5px; padding-right: 5px; }
+headerbar.rpad-head button { padding-left: 7px; padding-right: 7px; }
+headerbar.rpad-head { padding-left: 4px; padding-right: 4px; }
+.rpad-h1 { font-size: 1.5em; font-weight: 800; }
+.rpad-h2 { font-size: 1.25em; font-weight: 700; }
+.rpad-h3 { font-size: 1.08em; font-weight: 700; }
 """
 
 
@@ -538,6 +682,8 @@ class RPad(Gtk.Application):
         self._rows = {}                 # doc -> its row in the list
         self._save_pending = False
         self.first_line_names = True    # 1.3.0: a document is named by its first line (unless you rename it)
+        self.autocorrect = True         # 1.4.0: corrections as you type
+        self.corrections = {}
         self._label_pending = set()
 
     # ---------------------------------------------------------------- start
@@ -574,9 +720,11 @@ class RPad(Gtk.Application):
         self.window.set_child(root)
 
         header = Gtk.HeaderBar()
+        header.add_css_class("rpad-head")       # 1.4.0: buttons a little closer, room for H (still half a screen)
         self.window.set_titlebar(header)
         new_btn = Gtk.Button(label="New")
-        new_btn.connect("clicked", lambda *_: self.new_tab())
+        new_btn.connect("clicked", lambda *_: self.new_note())
+        new_btn.set_tooltip_text("A new note, Markdown or plain text (Ctrl+N)")
         header.pack_start(new_btn)
         open_btn = Gtk.Button(label="Open")
         open_btn.connect("clicked", lambda *_: self.open_dialog())
@@ -602,6 +750,22 @@ class RPad(Gtk.Application):
         self.preview_btn.set_tooltip_text("The Markdown shown beside the text (Ctrl+Shift+P)")
         self.preview_btn.connect("toggled", lambda b: self.set_preview(b.get_active()))
         header.pack_end(self.preview_btn)
+        # 1.4.0: headings, from the top bar (a small button: in the top bar GTK counts a button's width twice)
+        head_btn = Gtk.MenuButton(label="H")
+        head_btn.set_tooltip_text("Headings: Heading 1, 2, 3 (Ctrl+1, Ctrl+2, Ctrl+3) or Normal Text (Ctrl+0)")
+        head_btn.set_always_show_arrow(False)
+        head_btn.add_css_class("rpad-hbtn")
+        hpop = Gtk.Popover()
+        hbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        for label, keys, lvl in (("Heading 1", "Ctrl+1", 1), ("Heading 2", "Ctrl+2", 2), ("Heading 3", "Ctrl+3", 3),
+                                 ("Normal Text", "Ctrl+0", 0)):
+            item = self.menu_item(label, keys, lambda lv=lvl: self.heading(lv), hpop)
+            item.get_child().get_first_child().add_css_class("rpad-h%d" % lvl)
+            hbox.append(item)
+        hpop.set_child(hbox)
+        head_btn.set_popover(hpop)
+        header.pack_start(head_btn)             # (the start side, the narrower: the window still narrows to half a screen)
+        self.head_btn = head_btn
 
         self.search_entry = Gtk.SearchEntry()
         self.search_entry.set_placeholder_text("Find…")
@@ -724,7 +888,7 @@ class RPad(Gtk.Application):
         controller = Gtk.ShortcutController()
         controller.set_scope(Gtk.ShortcutScope.GLOBAL)
         self.window.add_controller(controller)
-        self.add_shortcut(controller, "<Control>n", lambda: self.new_tab())
+        self.add_shortcut(controller, "<Control>n", lambda: self.new_note())
         self.add_shortcut(controller, "<Control>o", lambda: self.open_dialog())
         self.add_shortcut(controller, "<Control>s", lambda: self.save_current())
         self.add_shortcut(controller, "<Control><Shift>s", lambda: self.save_as_dialog())
@@ -798,15 +962,24 @@ class RPad(Gtk.Application):
     def current_doc(self):
         return self.current
 
-    def new_tab(self, path=None):
+    def new_tab(self, path=None, kind=None, home=None, parent=None, after=None):
+        """A document: opened from path, or new (kind "md" or "txt"; home: the folder it'll be saved in; parent:
+        the document it's a child entry of; after: placed just after that document and its entries)."""
         doc = Document(path)
         doc.window = self
         self.apply_scheme(doc)
         self.apply_wrap(doc)
         self.attach_spell(doc)
-        if not path and self.save_type == "md":          # a new document is Markdown: coloured as Markdown
+        doc.kind = kind if kind in ("md", "txt") else self.save_type
+        doc.home, doc.parent = home, parent
+        if not path and doc.kind == "md":                # a new document is Markdown: coloured as Markdown
             doc.buffer.set_language(GtkSource.LanguageManager.get_default().get_language("markdown"))
-        self.docs.append(doc)
+        doc.buffer.connect_after("insert-text", self.maybe_correct)
+        if after is not None and after in self.docs:
+            block = [after] + self.descendants(after)
+            self.docs.insert(max(self.docs.index(d) for d in block) + 1, doc)
+        else:
+            self.docs.append(doc)
         self.stack.add_child(doc.scroller)
         doc.buffer.connect("notify::cursor-position", lambda *_: self.update_status() if doc is self.current else None)
         doc.buffer.connect("changed", lambda *_: self.refresh_preview_soon() if doc is self.current else None)
@@ -862,21 +1035,72 @@ class RPad(Gtk.Application):
         self.doc_changed(doc)
 
     # ---------------------------------------------------------------- the tree of open documents
+    def dir_of(self, doc):
+        """The folder a document is in, or will be saved in (a new entry); None: not saved, no folder yet."""
+        return os.path.dirname(doc.path) if doc.path else doc.home
+
+    def parent_of(self, doc):
+        """1.4.0: the open document this one is a child entry of: its file is in the folder named after that
+        document (Chapter 1.md's children are in Chapter 1/), or, not saved yet, it was made under it."""
+        if doc.parent is not None and doc.parent in self.docs and doc.parent is not doc:
+            return doc.parent
+        d = self.dir_of(doc)
+        if not d:
+            return None
+        for p in self.docs:
+            if p is not doc and p.path and os.path.splitext(p.path)[0] == d:
+                return p
+        return None
+
+    def children(self, doc):
+        out, seen = [], {doc}
+        for d in self.docs:
+            if d not in seen and self.parent_of(d) is doc:
+                out.append(d)
+        return out
+
+    def descendants(self, doc, _seen=None):
+        _seen = _seen or {doc}
+        out = []
+        for c in self.children(doc):
+            if c in _seen:
+                continue
+            _seen.add(c)
+            out.append(c)
+            out.extend(self.descendants(c, _seen))
+        return out
+
+    def depth(self, doc):
+        n, p, seen = 0, self.parent_of(doc), {doc}
+        while p is not None and p not in seen:
+            seen.add(p)
+            n += 1
+            p = self.parent_of(p)
+        return n
+
     def groups(self):
-        """[(folder or None, [docs])], folders in the order their first document was opened; unsaved last."""
+        """[(folder or None, [docs at the top level])], folders in the order their first document was opened;
+        unsaved last. (Child entries are listed under their documents: see list_order.)"""
         order, by = [], {}
-        for doc in self.docs:
-            key = os.path.dirname(doc.path) if doc.path else None
+        roots = [d for d in self.docs if self.parent_of(d) is None]
+        for doc in roots:
+            key = self.dir_of(doc)
             if key not in by:
                 by[key] = []
                 order.append(key)
-        for doc in self.docs:
-            by[os.path.dirname(doc.path) if doc.path else None].append(doc)
+            by[key].append(doc)
         order.sort(key=lambda k: k is None)
         return [(k, by[k]) for k in order]
 
+    def with_children(self, docs):
+        out = []
+        for d in docs:
+            out.append(d)
+            out.extend(self.descendants(d))
+        return out
+
     def list_order(self):
-        return [d for _k, docs in self.groups() for d in docs]
+        return [d for _k, docs in self.groups() for d in self.with_children(docs)]
 
     def rebuild_list(self):
         lb = self.listbox
@@ -914,11 +1138,12 @@ class RPad(Gtk.Application):
             frow.set_selectable(False)
             self.rig_row(frow)
             lb.append(frow)
-            for doc in docs:
+            for doc in self.with_children(docs):
                 row = Gtk.ListBoxRow()
                 row.kind, row.doc = "doc", doc
                 box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-                box.set_margin_start(24); box.set_margin_end(4); box.set_margin_top(2); box.set_margin_bottom(2)
+                box.set_margin_start(24 + 18 * self.depth(doc))      # 1.4.0: child entries indented
+                box.set_margin_end(4); box.set_margin_top(2); box.set_margin_bottom(2)
                 box.append(Gtk.Image.new_from_icon_name("text-x-generic-symbolic"))
                 lab = Gtk.Label()
                 lab.set_xalign(0)
@@ -949,7 +1174,7 @@ class RPad(Gtk.Application):
         foot = []
         if self.reopened:
             foot.append("Reopened from last time: %d" % self.reopened)
-        foot.append("Drag to move · F2 rename · Ctrl+W closes one · Ctrl+[ ] resize · F9 hide")
+        foot.append("Right-click for a new entry · Drag to move · F2 rename · Ctrl+W closes one · Ctrl+[ ] resize · F9 hide")
         self.foot_label.set_text("\n".join(foot))
         if self.current in self._rows:
             lb.select_row(self._rows[self.current])
@@ -992,7 +1217,7 @@ class RPad(Gtk.Application):
 
     # ---------------------------------------------------------------- 1.3.0: moving documents in the list
     def folder_of(self, doc):
-        return os.path.dirname(doc.path) if doc.path else ""
+        return self.dir_of(doc) or ""
 
     def rig_row(self, row):
         """A row can be dragged (a document, or a folder with its documents), dropped on, and right-clicked."""
@@ -1106,8 +1331,10 @@ class RPad(Gtk.Application):
                 return
             try:
                 if doc.path:
+                    old = doc.path
                     shutil.move(doc.path, target)
                     doc.path = target
+                    self.move_children(old, target)     # 1.4.0: its entries go with it
                     if doc.dirty:
                         doc.save()
                 else:
@@ -1159,12 +1386,26 @@ class RPad(Gtk.Application):
         return b
 
     def row_menu(self, row, x, y):
-        """Right-click on a document: Rename, Move Up, Move Down, Move to Folder, Close."""
-        if getattr(row, "kind", "") != "doc":
+        """Right-click on a document: New Entry Below, New Child Entry, Rename, Move Up, Move Down, Move to Folder,
+        Close. On a folder: New Entry in This Folder."""
+        kind = getattr(row, "kind", "")
+        if kind == "folder":
+            if not row.folder:
+                return
+            pop = Gtk.Popover()
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            box.append(self.menu_item("New Entry in This Folder", "", lambda f=row.folder: self.new_entry_in(f), pop))
+            self._popup(pop, box, row, x, y)
+            return
+        if kind != "doc":
             return
         doc = row.doc
         pop = Gtk.Popover()
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        for label, keys, fn in (("New Entry Below", "", lambda: self.new_entry_below(doc)),
+                                ("New Child Entry", "", lambda: self.new_child_entry(doc))):
+            box.append(self.menu_item(label, keys, fn, pop))
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         for label, keys, fn in (("Rename…", "F2", lambda: self.rename_dialog(doc)),
                                 ("Move Up", "Alt+Shift+Up", lambda: self.move_doc(doc, -1)),
                                 ("Move Down", "Alt+Shift+Down", lambda: self.move_doc(doc, 1)),
@@ -1178,6 +1419,9 @@ class RPad(Gtk.Application):
         chk.set_margin_start(6); chk.set_margin_top(4); chk.set_margin_bottom(4)
         chk.connect("toggled", lambda b: (pop.popdown(), self.set_first_line_names(b.get_active())))
         box.append(chk)
+        self._popup(pop, box, row, x, y)
+
+    def _popup(self, pop, box, row, x, y):
         pop.set_child(box)
         pop.set_parent(row)
         r = Gdk.Rectangle()
@@ -1186,6 +1430,224 @@ class RPad(Gtk.Application):
         pop.set_has_arrow(False)
         pop.connect("closed", lambda p: GLib.idle_add(lambda: (p.unparent(), False)[1]))
         pop.popup()
+
+    # ---------------------------------------------------------------- 1.4.0: new notes and entries
+    def kind_of(self, doc):
+        if doc is not None and doc.path:
+            return "txt" if os.path.splitext(doc.path)[1].lower() == ".txt" else "md"
+        return doc.kind if doc is not None else self.save_type
+
+    def new_note(self, then=None):
+        """Ctrl+N (and New): Markdown or Plain Text? Enter takes the one chosen last time."""
+        names = ["Cancel", "Plain Text (.txt)", "Markdown (.md)"]
+
+        def go(i):
+            if i not in (1, 2):
+                return
+            self.save_type = "txt" if i == 1 else "md"
+            self.save_session_soon()
+            d = self.new_tab(kind=self.save_type)
+            if then:
+                then(d)
+        self.ask("A new note", "Markdown, or plain text?", names, go, cancel=0,
+                 default=1 if self.save_type == "txt" else 2)
+
+    def new_entry_below(self, doc):
+        """A new entry just after this one (and its own entries), in the same folder, of the same kind."""
+        d = self.new_tab(kind=self.kind_of(doc), home=self.dir_of(doc), parent=self.parent_of(doc), after=doc)
+        self.status.set_text("New entry below “%s”%s" % (self.label(doc), " (Ctrl+S saves it in %s)" % tilde(d.home) if d.home else ""))
+        return d
+
+    def new_child_entry(self, doc):
+        """A new entry under this one: its file goes in a folder named after this document, beside it
+        (Chapter 1.md's children in Chapter 1/). A document not saved yet is saved first."""
+        if not doc.path:
+            if doc.home:
+                self.save_doc_home(doc)
+            if not doc.path:
+                self.message("Save it first", "“%s” needs to be saved before it can have entries under it: they're "
+                             "kept in a folder named after it, beside it." % self.label(doc))
+                return None
+        d = self.new_tab(kind=self.kind_of(doc), home=os.path.splitext(doc.path)[0], parent=doc, after=doc)
+        self.status.set_text("New entry under “%s” (Ctrl+S saves it in %s)" % (self.label(doc), tilde(d.home)))
+        return d
+
+    def new_entry_in(self, folder):
+        group = [d for d in self.list_order() if self.folder_of(d) == folder]
+        d = self.new_tab(kind=self.kind_of(group[-1]) if group else self.save_type, home=folder,
+                         after=group[-1] if group else None)
+        if group and self.parent_of(d) is not None:
+            d.parent = None
+        self.status.set_text("New entry in %s (Ctrl+S saves it there)" % tilde(folder))
+        return d
+
+    def free_name(self, folder, name):
+        stem, ext = os.path.splitext(name)
+        cand, n = os.path.join(folder, name), 2
+        while os.path.exists(cand):
+            cand = os.path.join(folder, "%s %d%s" % (stem, n, ext))
+            n += 1
+        return cand
+
+    def save_doc_home(self, doc):
+        """A new entry saved where it belongs, named by its first line (a number added if the name is taken)."""
+        try:
+            os.makedirs(doc.home, exist_ok=True)
+            target = self.free_name(doc.home, self.suggested_name(doc, doc.kind))
+            doc.save(target)
+        except Exception as e:
+            self.message("Save failed", str(e))
+            return False
+        self.doc_saved(doc)
+        self.status.set_text("Saved as %s" % tilde(target))
+        return True
+
+    def move_children(self, old, new):
+        """A document renamed or moved: the folder of its entries (named after it) follows, and so do they."""
+        od, nd = os.path.splitext(old)[0], os.path.splitext(new)[0]
+        if od == nd or not os.path.isdir(od) or os.path.exists(nd):
+            return
+        try:
+            shutil.move(od, nd)
+        except OSError:
+            return
+        for d in self.docs:
+            if d.path and (d.path + os.sep).startswith(od + os.sep):
+                d.path = nd + d.path[len(od):]
+            if d.home and (d.home + os.sep).startswith(od + os.sep):
+                d.home = nd + d.home[len(od):]
+
+    # ---------------------------------------------------------------- 1.4.0: corrections as you type
+    BOUNDARY = set(" \t\n.,;:!?)\"'”’]}")
+
+    def maybe_correct(self, buf, where, text, length):
+        if not self.autocorrect or not self.corrections or len(text) != 1 or text not in self.BOUNDARY:
+            return
+        doc = next((d for d in self.docs if d.buffer is buf), None)
+        if doc is None or doc._loading:
+            return
+        end = where.copy()
+        end.backward_char()                       # before the space just typed
+        start = end.copy()
+        while True:
+            if not start.backward_char():
+                break
+            ch = start.get_char()
+            if not (ch.isalnum() or ch in "'’"):
+                start.forward_char()
+                break
+        word = buf.get_text(start, end, False)
+        if not word or not any(c.isalpha() for c in word):
+            return
+        right = self.corrections.get(word.lower())
+        if right is None or right == word:
+            return
+        if word.isupper() and len(word) > 1:
+            right = right.upper()
+        elif word[0].isupper() and right[0].islower():
+            right = right[0].upper() + right[1:]
+        if right == word:
+            return
+        a, b = buf.create_mark(None, start, True), buf.create_mark(None, end, False)
+
+        def fix():
+            s_, e_ = buf.get_iter_at_mark(a), buf.get_iter_at_mark(b)
+            if buf.get_text(s_, e_, False) == word:
+                buf.begin_user_action()                 # Ctrl+Z takes the correction back
+                buf.delete(s_, e_)
+                buf.insert(buf.get_iter_at_mark(a), right)
+                buf.end_user_action()
+                self.status.set_text("Corrected “%s” to “%s” (Ctrl+Z to undo)" % (word, right))
+            buf.delete_mark(a)
+            buf.delete_mark(b)
+            return False
+        GLib.idle_add(fix)
+
+    def reload_corrections(self):
+        self.corrections = load_corrections()
+
+    def set_autocorrect(self, on):
+        self.autocorrect = bool(on)
+        if self.autocorrect_check.get_active() != self.autocorrect:
+            self.autocorrect_check.set_active(self.autocorrect)
+        self.status.set_text("Correct as you type: %s" % ("on" if self.autocorrect else "off"))
+        self.save_session_soon()
+
+    def open_corrections(self):
+        """The list of corrections, opened here to edit: saving it puts it to use at once."""
+        load_corrections()
+        d = next((x for x in self.docs if x.path == corrections_path()), None) or self.open_path(corrections_path())
+        if d is not None:
+            self.show_doc(d)
+
+    def open_dictionary(self):
+        """Your spelling dictionary (the words you've added), opened here to edit."""
+        path = personal_dictionary(self.spell_lang)
+        if not os.path.exists(path):
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "a").close()
+            except OSError as e:
+                self.message("Couldn't open the dictionary", str(e))
+                return
+        d = next((x for x in self.docs if x.path == path), None) or self.open_path(path)
+        if d is not None:
+            self.show_doc(d)
+            self.status.set_text("Your spelling dictionary: one word to a line. Save it to use it at once.")
+
+    def add_correction_dialog(self):
+        """Add a Correction…: the word selected (or under the cursor) as the wrong one."""
+        doc = self.current
+        wrong = ""
+        if doc is not None:
+            b = doc.buffer
+            if b.get_has_selection():
+                s_, e_ = b.get_selection_bounds()
+                wrong = b.get_text(s_, e_, False).strip()
+            else:
+                it = b.get_iter_at_mark(b.get_insert())
+                s_, e_ = it.copy(), it.copy()
+                if not s_.starts_word():
+                    s_.backward_word_start()
+                if not e_.ends_word():
+                    e_.forward_word_end()
+                wrong = b.get_text(s_, e_, False).strip()
+        win = Gtk.Window(title="Add a Correction", transient_for=self.window, modal=True)
+        win.set_default_size(360, -1)
+        g = Gtk.Grid(column_spacing=10, row_spacing=8)
+        g.set_margin_start(14); g.set_margin_end(14); g.set_margin_top(14); g.set_margin_bottom(14)
+        e1, e2 = Gtk.Entry(text=wrong if " " not in wrong else ""), Gtk.Entry()
+        e1.set_hexpand(True)
+        g.attach(Gtk.Label(label="When I type", xalign=1), 0, 0, 1, 1); g.attach(e1, 1, 0, 1, 1)
+        g.attach(Gtk.Label(label="Make it", xalign=1), 0, 1, 1, 1); g.attach(e2, 1, 1, 1, 1)
+        row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        cancel, ok = Gtk.Button(label="Cancel"), Gtk.Button(label="Add")
+        ok.add_css_class("suggested-action")
+        row.append(cancel); row.append(ok)
+        g.attach(row, 0, 2, 2, 1)
+        win.set_child(g)
+
+        def add(*_):
+            a, b2 = e1.get_text().strip(), e2.get_text().strip()
+            if not a or not b2 or " " in a:
+                return
+            try:
+                load_corrections()
+                with open(corrections_path(), "a", encoding="utf-8") as f:
+                    f.write("%s -> %s\n" % (a, b2))
+            except OSError as e:
+                self.message("Not added", str(e))
+                return
+            self.reload_corrections()
+            win.close()
+            self.status.set_text("Added: %s → %s" % (a, b2))
+        ok.connect("clicked", add)
+        e2.connect("activate", add)
+        cancel.connect("clicked", lambda *_: win.close())
+        win.present()
+        (e2 if e1.get_text() else e1).grab_focus()
+        self._corr_win = win
+        return win
 
     # ---------------------------------------------------------------- 1.3.0: Rename
     def rename_dialog(self, doc=None):
@@ -1252,7 +1714,9 @@ class RPad(Gtk.Application):
                 except OSError as e:
                     self.message("Not renamed", str(e))
                     return
+                old = doc.path
                 doc.path = new
+                self.move_children(old, new)            # 1.4.0: its entries' folder is renamed to match
                 doc.set_language()
         auto = self.first_line_names and name == doc.first_line()
         doc.custom = None if (not name or auto or (not self.first_line_names and doc.path and name == doc.name())) else name
@@ -1450,10 +1914,26 @@ class RPad(Gtk.Application):
                 self.doc_saved(doc)
             except Exception as e:
                 self.message("Save failed", str(e))
+        elif doc.home:
+            self.save_doc_home(doc)              # 1.4.0: a new entry: saved where it belongs, no questions
         else:
             self.save_as_dialog()
 
     def doc_saved(self, doc):
+        if doc.path == corrections_path():          # 1.4.0: the corrections list, used at once
+            self.reload_corrections()
+            self.status.set_text("Corrections saved: %d in use" % len(self.corrections))
+        elif self.checker is not None and doc.path == personal_dictionary(self.spell_lang):
+            try:                                    # the spelling dictionary edited: its words known at once
+                with open(doc.path, encoding="utf-8", errors="replace") as f:
+                    for w in f.read().split():
+                        self.checker.ignore_word(w)
+            except OSError:
+                pass
+            for d in self.docs:
+                if getattr(d, "spell", None) is not None:
+                    d.spell.invalidate_all()
+            self.status.set_text("Spelling dictionary saved (words taken out stop counting when Ross Pad next starts)")
         self.rebuild_list()            # a newly named document moves to its folder in the list
         self.update_title()
         self.update_status()
@@ -1505,7 +1985,7 @@ class RPad(Gtk.Application):
             ext = os.path.splitext(doc.path)[1].lower()
             kind = "md" if ext in (".md", ".markdown") else ("txt" if ext == ".txt" else "all")
         else:
-            kind = self.save_type
+            kind = doc.kind if doc is not None else self.save_type
         self._filters = {}
         for k, (label, patterns, _e) in self.TYPES.items():
             f = Gtk.FileFilter()
@@ -1628,6 +2108,9 @@ class RPad(Gtk.Application):
         self.spell_lang = s.get("spell_lang") or None
         self.print_formatted = bool(s.get("print_formatted", True))
         self.first_line_names = bool(s.get("first_line_names", True))
+        self.autocorrect = bool(s.get("autocorrect", True))
+        self.font_family = s.get("font_family") if isinstance(s.get("font_family"), str) and s.get("font_family") else TEXT_FONT
+        self.corrections = load_corrections()
         self.saved_names = s.get("names") if isinstance(s.get("names"), dict) else {}
         try:
             self.preview_frac = min(0.85, max(0.15, float(s.get("preview_frac", 0.5))))
@@ -1687,7 +2170,8 @@ class RPad(Gtk.Application):
              "wrap": self.wrap, "save_type": self.save_type,
              "preview_shown": self.preview_shown, "preview_frac": round(self.preview_frac, 3),
              "spell": self.spell_on, "spell_lang": self.spell_lang, "print_formatted": self.print_formatted,
-             "first_line_names": self.first_line_names,
+             "first_line_names": self.first_line_names, "autocorrect": self.autocorrect,
+             "font_family": getattr(self, "font_family", TEXT_FONT),
              "names": {d.path: d.custom for d in self.docs if d.path and d.custom},
              "maximized": self.window.is_maximized()}
         if not self.window.is_maximized():
@@ -1872,7 +2356,19 @@ class RPad(Gtk.Application):
             note.set_xalign(0)
             box.append(note)
             self.spell_check.set_sensitive(False)
+        # 1.4.0: corrections as you type, and the lists behind them
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self.autocorrect_check = Gtk.CheckButton(label="Correct as I type")
+        self.autocorrect_check.set_tooltip_text("Common slips put right as you type (teh → the): from your list of "
+                                                "corrections. Ctrl+Z straight after takes one back.")
+        self.autocorrect_check.set_active(self.autocorrect)
+        self.autocorrect_check.connect("toggled", lambda b: self.set_autocorrect(b.get_active()))
+        box.append(self.autocorrect_check)
         pop = Gtk.Popover()
+        for label, fn in (("Add a Correction…", self.add_correction_dialog),
+                          ("Edit My Corrections…", self.open_corrections),
+                          ("Edit My Spelling Dictionary…", self.open_dictionary)):
+            box.append(self.menu_item(label, "", fn, pop))
         pop.set_child(box)
         self.spell_btn.set_popover(pop)
         # (in the bottom bar: in the top bar, GTK counts a button's width twice, to keep the title centred)
@@ -2100,7 +2596,9 @@ class RPad(Gtk.Application):
                 break
 
     def apply_font(self):
-        css = ".rpad-text { font-size: %dpt; }" % self.font_size
+        fam = getattr(self, "font_family", TEXT_FONT)
+        css = ('.rpad-text { font-family: "%s", "%s Variable", sans-serif; font-size: %dpt; }'
+               % (fam, fam, self.font_size))
         self.font_provider.load_from_data(css.encode())
 
     def change_font(self, amount):
