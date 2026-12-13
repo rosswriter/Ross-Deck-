@@ -19,5 +19,10 @@ done
 xvfb-run -a -s "-screen 0 1280x800x24" bash -c "./$app --no-qt-privacy-ask --loop test.mp4 >/tmp/vlc.log 2>&1 & sleep 15; xwd -root -silent | convert xwd:- /tmp/vlc-window.png; kill -0 %1 || { echo VLC_EXITED; tail -20 /tmp/vlc.log; exit 1; }; kill %1"
 colours=$(convert /tmp/vlc-window.png -format "%k" info:)
 echo "window screenshot: $colours colours"
-[ "$colours" -gt 50 ] || { echo "the screen is blank"; tail -20 /tmp/vlc.log; exit 1; }
+if [ "$colours" -le 50 ]; then
+  echo "the screen is blank: why the window didn't open"
+  QT_DEBUG_PLUGINS=1 xvfb-run -a -s "-screen 0 1280x800x24" timeout 15 ./$app -I qt -vv --no-qt-privacy-ask test.mp4 > /tmp/why.log 2>&1 || true
+  grep -iE "qt|xcb|plugin|cannot|fail|error|not found|undefined" /tmp/why.log | grep -v "dbus\|mjpeg\|cannot peek" | tail -40
+  exit 1
+fi
 cp /tmp/vlc-window.png /t/vlc-window.png
