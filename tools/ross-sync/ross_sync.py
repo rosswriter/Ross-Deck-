@@ -20,7 +20,7 @@ import time
 import uuid
 
 APP = "Ross Sync"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 HOME = os.path.expanduser("~")
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ross-sync")
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "ross-sync")
@@ -168,11 +168,45 @@ def human(n):
         n /= 1024
 
 
+# 1.2.0: Google's reasons, in plain words
+GOOGLE_REASONS = {
+    "cannotDownloadAbusiveFile": "Google has flagged this file as malware or spam, so it won't let it be downloaded",
+    "storageQuotaExceeded": "your Google Drive is full",
+    "quotaExceeded": "your Google Drive is full",
+    "userRateLimitExceeded": "Google asked to slow down (too many requests); it'll go on next time",
+    "rateLimitExceeded": "Google asked to slow down (too many requests); it'll go on next time",
+    "dailyLimitExceeded": "Google's daily limit for uploads or downloads was reached; it'll go on tomorrow",
+    "downloadQuotaExceeded": "the file has been downloaded too many times today (Google's limit); try tomorrow",
+    "fileNotDownloadable": "it's a Google Docs/Sheets file, which can't be downloaded as it is",
+    "insufficientFilePermissions": "you don't have permission to change this file on Drive",
+    "notFound": "it's no longer on Drive (moved or deleted)",
+    "authError": "the sign-in has run out: sign in again in Settings",
+    "invalid_grant": "the sign-in has run out: sign in again in Settings",
+}
+
+
 def last_error(text):
-    lines = [ln for ln in (text or "").splitlines() if "ERROR" in ln or "Failed" in ln or "error" in ln.lower()]
+    """The reason a sync failed, in words a person can use: the file and why (Google's reason in plain words when
+    there is one), not the last line of Google's technical reply (1.2.0)."""
+    text = text or ""
+    for key, plain in GOOGLE_REASONS.items():
+        m = re.search(r"ERROR : (.+?): [^\n]*" + re.escape(key), text)
+        if m or key in text:
+            who = m.group(1).strip() if m else ""
+            return ("“%s”: %s" % (who, plain) if who and who not in ("Bisync critical error", "Bisync aborted") else
+                    plain[0].upper() + plain[1:])[:300]
+    m = re.findall(r"googleapi: Error (\d+): ([^,\n]+)", text)
+    if m:
+        code, msg = m[-1]
+        return ("Google said: %s (%s)" % (msg.strip(), code))[:300]
+    if "lock file found" in text.lower() or ".lck" in text:
+        return "An earlier sync was interrupted. Press Sync This Now: it starts afresh"
+    lines = [ln for ln in text.splitlines() if ("ERROR" in ln or "Failed" in ln or "error" in ln.lower())
+             and not ln.strip().startswith(('"', "{", "}", "[", "]"))]
     if not lines:
         return ""
-    ln = lines[-1]
+    errs = [ln for ln in lines if "ERROR : " in ln and "Bisync" not in ln]   # a file's own error, not the summary
+    ln = (errs or lines)[-1]
     ln = re.sub(r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\s+", "", ln)
     return ln.replace("ERROR : ", "").strip()[:300]
 
@@ -484,6 +518,8 @@ def main():
 
         def enqueue(self, items):
             for it in items:
+                if it.get("paused"):                 # 1.2.0: a folder paused on its own
+                    continue
                 if it["id"] not in [q["id"] for q in self.queue] and (not self.current or self.current["id"] != it["id"]):
                     self.queue.append(it)
                     if it.get("status") not in ("syncing",):
@@ -495,7 +531,7 @@ def main():
             if self.proc or not self.queue or self.cfg.get("paused"):
                 return
             it = self.queue.pop(0)
-            if not any(i["id"] == it["id"] for i in self.cfg["items"]):
+            if not any(i["id"] == it["id"] for i in self.cfg["items"]) or it.get("paused"):
                 return self.next()
             if not signed_in():
                 it["status"], it["message"] = "bad", "Not signed in to Google Drive"
@@ -971,6 +1007,7 @@ def main():
             while self.rows.count():
                 w = self.rows.takeAt(0).widget()
                 if w:
+                    w.hide()            # gone at once, not when Qt gets round to deleting it
                     w.deleteLater()
             items = self.cfg["items"]
             if not signed_in():
@@ -1065,7 +1102,9 @@ def main():
             v.addWidget(p)
             h.addLayout(v, 1)
             s = it.get("status") or "new"
-            if self.cfg.get("paused") and s not in ("bad",):
+            if it.get("paused") and s != "syncing":
+                txt, col = "⏸ Paused", C["dim"]
+            elif self.cfg.get("paused") and s not in ("bad",):
                 txt, col = "⏸ Paused", C["dim"]
             elif s == "syncing":
                 txt, col = "⟳ Syncing…", C["busy"]
@@ -1087,6 +1126,12 @@ def main():
             st.clicked.connect(lambda _=False, i=it: self.details(i))
             st.setMinimumWidth(170)
             h.addWidget(st)
+            pa = QPushButton("Resume" if it.get("paused") else "Pause")       # 1.2.0
+            pa.setObjectName("link")
+            pa.setToolTip("Start syncing this again" if it.get("paused") else
+                          "Stop syncing just this one for now (the others go on); its files stay as they are")
+            pa.clicked.connect(lambda _=False, i=it: self.pause_item(i))
+            h.addWidget(pa)
             op = QPushButton("Open")
             op.setObjectName("link")
             op.setToolTip("Open it on this computer")
@@ -1124,8 +1169,11 @@ def main():
             l.addWidget(log, 1)
             row = QHBoxLayout()
             again = QPushButton("Sync This Now")
-            again.clicked.connect(lambda: (d.accept(), self.syncer.enqueue([it])))
+            again.clicked.connect(lambda: (d.accept(), it.get("paused") and self.pause_item(it, False), self.syncer.enqueue([it])))
             row.addWidget(again)
+            pz = QPushButton("Resume Syncing This" if it.get("paused") else "Pause This")
+            pz.clicked.connect(lambda: (d.accept(), self.pause_item(it)))
+            row.addWidget(pz)
             if it.get("safety"):
                 anyway = QPushButton("Sync Anyway")
                 anyway.setToolTip("Sync even though a great many files changed or would be deleted")
@@ -1287,6 +1335,21 @@ def main():
             save_config(self.cfg)
             self.refresh()
             self.watch()
+
+        def pause_item(self, it, on=None):
+            """1.2.0: pause one folder (or file), or set it going again."""
+            on = (not it.get("paused")) if on is None else on
+            if on:
+                it["paused"] = True
+                self.syncer.queue[:] = [q for q in self.syncer.queue if q["id"] != it["id"]]
+                if it.get("status") == "waiting":
+                    it["status"] = "ok" if it.get("last_sync") else "new"
+            else:
+                it.pop("paused", None)
+            save_config(self.cfg)
+            self.refresh()
+            if not on and not self.cfg.get("paused"):
+                self.syncer.enqueue([it])
 
         def toggle_pause(self):
             self.cfg["paused"] = not self.cfg.get("paused")

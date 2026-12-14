@@ -16,3 +16,13 @@ repository (`.github/workflows/ross-sync.yml`), amd64 and arm64.
 - `ross_sync.py` the program (Python 3, PyQt6)
 - `build-deb.sh ARCH RCLONE OUT` the package
 - `test_engine.py` the syncing, tested with a folder standing in for Drive
+
+## Pausing one folder (1.2.0)
+
+Each folder (or file) in the list has its own **Pause**: it stops syncing just that one, and the others go on. Its
+files stay as they are, here and on Drive. **Resume** sets it going again at once. A paused folder stays paused
+after a restart. (The **Pause** at the bottom still pauses everything.)
+
+When a folder **couldn't sync**, the reason is now given in plain words with the file it concerns, for example
+“Pynter Bender.epub”: Google has flagged this file as malware or spam, instead of the last line of Google's
+technical reply. Click **⚠ Couldn't sync** for the whole record.
