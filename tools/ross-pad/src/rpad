@@ -14,7 +14,11 @@ in the browser (a plain click in the preview); right-click for Open Link or Copy
 over words selected in a Markdown note makes them a link.
 1.7.0: live Markdown, as Typora shows it: headings large, bold, italics, strike-through, code and quotes drawn as
 you type, their marks (#, **, *, ~~, `, >, a link's address) hidden except on the line you're on, where they show
-faintly so they can be edited. The file stays plain Markdown. Ctrl+Shift+L (or Live) turns it off and on."""
+faintly so they can be edited. The file stays plain Markdown. Ctrl+Shift+L (or Live Formatting under H) turns it off and on.
+1.8.0: split screen, as RW-Draft: Ctrl+\\ side by side, Ctrl+Shift+\\ top and bottom (the same again, or F6, back
+to one); the same document in both halves to begin with, each half scrolling on its own and keeping its own place;
+a document chosen in the list opens in the half you're working in; Shift+F6 to the other half; the divider dragged
+to resize them. A narrow window puts them one above the other."""
 import gi, json, os, sys
 gi.require_version("Gtk", "4.0")
 gi.require_version("GtkSource", "5")
@@ -36,7 +40,7 @@ import shutil, tempfile
 from xml.sax.saxutils import escape as _esc
 
 APP_ID = "io.github.rpad.Editor"
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 APP_NAME = "Ross Pad"          # 1.2.0: renamed; the command is still rpad, settings still in ~/.config/rpad
 SIDE_MIN, SIDE_DEFAULT, SIDE_STEP = 60, 260, 30      # 1.1.1: the list narrows to 60
 
@@ -298,6 +302,8 @@ class Document:
         self.home = None                    # 1.4.0: the folder a new entry belongs in (saved there by Ctrl+S)
         self.parent = None                  # 1.4.0: the document a new child entry is under, until saved
         self.loaded = True                  # 1.5.0: a note from a working folder is read only when shown
+        self.view2 = self.scroller2 = None  # 1.8.0: its view in the second half (split screen), made when needed
+        self.places = {}                    # 1.8.0: where each half was in it: half -> (cursor mark, selection mark)
         if path and lazy:
             self.path, self.loaded = path, False
         elif path:
@@ -928,6 +934,12 @@ headerbar.rpad-head { padding-left: 4px; padding-right: 4px; }
 .rpad-h1 { font-size: 1.5em; font-weight: 800; }
 .rpad-h2 { font-size: 1.25em; font-weight: 700; }
 .rpad-h3 { font-size: 1.08em; font-weight: 700; }
+paned.rpad-split.vertical > separator, paned.rpad-split.vertical > separator.wide {
+  min-height: 8px; min-width: 0; border-left: none; border-right: none;
+  border-top: 1px solid shade(@window_bg_color, 0.70); border-bottom: 1px solid shade(@window_bg_color, 0.70); }
+.rpad-panehead { font-size: 0.85em; padding: 3px 10px; opacity: 0.55; background: alpha(@window_fg_color, 0.04);
+  border-bottom: 1px solid alpha(@window_fg_color, 0.10); }
+.rpad-panehead.rpad-active { opacity: 1; font-weight: bold; box-shadow: inset 0 -2px 0 0 #3584e4; }
 """
 
 
@@ -959,6 +971,10 @@ class RPad(Gtk.Application):
         self.corrections = {}
         self._label_pending = set()
         self.live = True                # 1.7.0: Markdown drawn as you type, its marks hidden (Ctrl+Shift+L)
+        self.split = ""                 # 1.8.0: "" one half, "h" side by side, "v" top and bottom
+        self.split_ratio = 0.5
+        self.active = 0                 # the half you're working in
+        self.shown = [None, None]       # the document in each half
 
     # ---------------------------------------------------------------- start
     def do_activate(self):
@@ -970,6 +986,7 @@ class RPad(Gtk.Application):
             self.restore_documents()
             if self.preview_shown:
                 self.set_preview(True)
+            self.restore_split()
         self.window.present()
         if not self.docs:
             self.new_tab(home=self.workdir)          # 1.5.0: Ctrl+S saves it in the working folder
@@ -1026,7 +1043,7 @@ class RPad(Gtk.Application):
         header.pack_end(self.preview_btn)
         # 1.4.0: headings, from the top bar (a small button: in the top bar GTK counts a button's width twice)
         head_btn = Gtk.MenuButton(label="H")
-        head_btn.set_tooltip_text("Headings: Heading 1, 2, 3 (Ctrl+1, Ctrl+2, Ctrl+3) or Normal Text (Ctrl+0); Live Formatting (Ctrl+Shift+L)")
+        head_btn.set_tooltip_text("Headings: Heading 1, 2, 3 (Ctrl+1, Ctrl+2, Ctrl+3) or Normal Text (Ctrl+0); Live Formatting (Ctrl+Shift+L); Split Screen (Ctrl+\\)")
         head_btn.set_always_show_arrow(False)
         head_btn.add_css_class("rpad-hbtn")
         hpop = Gtk.Popover()
@@ -1050,6 +1067,12 @@ class RPad(Gtk.Application):
         lk.add_css_class("dim-label")
         lrow.append(lk)
         hbox.append(lrow)
+        # 1.8.0: split screen
+        hbox.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        for label, keys, fn in (("Side by Side", "Ctrl+\\", lambda: self.set_split("h")),
+                                ("Top and Bottom", "Ctrl+Shift+\\", lambda: self.set_split("v")),
+                                ("Switch Half", "Shift+F6", lambda: self.switch_pane())):
+            hbox.append(self.menu_item(label, keys, fn, hpop))
         hpop.set_child(hbox)
         head_btn.set_popover(hpop)
         header.pack_start(head_btn)             # beside New, Open, Save (the window still narrows to about 520)
@@ -1113,6 +1136,34 @@ class RPad(Gtk.Application):
         self.stack = Gtk.Stack()
         self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
+        # 1.8.0: split screen: two halves, each a heading (its document's name, when split) over its documents
+        self.stack2 = Gtk.Stack()
+        self.stack2.set_hexpand(True)
+        self.stack2.set_vexpand(True)
+        self.stack2.set_size_request(50, 40)
+        self.pane_heads, self.pane_boxes = [], []
+        for k, st in ((0, self.stack), (1, self.stack2)):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            head = Gtk.Label(label="", xalign=0)
+            head.add_css_class("rpad-panehead")
+            head.set_ellipsize(Pango.EllipsizeMode.END)
+            head.set_visible(False)
+            hc = Gtk.GestureClick()
+            hc.connect("pressed", lambda *_a, k=k: self.focus_pane(k))
+            head.add_controller(hc)
+            box.append(head)
+            box.append(st)
+            self.pane_heads.append(head)
+            self.pane_boxes.append(box)
+        self.panes = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.panes.add_css_class("rpad-split")
+        self.panes.set_wide_handle(True)
+        self.panes.set_start_child(self.pane_boxes[0])
+        self.panes.set_end_child(self.pane_boxes[1])
+        self.panes.set_shrink_start_child(False)
+        self.panes.set_shrink_end_child(False)
+        self.pane_boxes[1].set_visible(False)
+        self.panes.connect("notify::position", lambda *a: self.on_split_divider(*a))
 
         self.paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         self.paned.add_css_class("rpad-split")
@@ -1128,7 +1179,7 @@ class RPad(Gtk.Application):
         self.vsplit = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         self.vsplit.add_css_class("rpad-split")
         self.vsplit.set_wide_handle(True)
-        self.vsplit.set_start_child(self.stack)
+        self.vsplit.set_start_child(self.panes)
         self.vsplit.set_end_child(self.preview_scroll)
         self.vsplit.set_shrink_start_child(False)
         self.vsplit.set_shrink_end_child(False)
@@ -1183,6 +1234,7 @@ class RPad(Gtk.Application):
 
         self.window.connect("close-request", self.on_close)
 
+
         # Keyboard shortcuts
         controller = Gtk.ShortcutController()
         controller.set_scope(Gtk.ShortcutScope.GLOBAL)
@@ -1196,6 +1248,12 @@ class RPad(Gtk.Application):
         self.add_shortcut(controller, "<Control><Shift>p", lambda: self.preview_btn.set_active(not self.preview_shown))
         self.add_shortcut(controller, "F7", lambda: self.set_spell(not self.spell_on))
         self.add_shortcut(controller, "<Control><Shift>l", lambda: self.live_btn.set_active(not self.live))
+        # 1.8.0: split screen (Ctrl+Shift+\\ arrives as Ctrl+| on most keyboards)
+        self.add_shortcut(controller, "<Control>backslash", lambda: self.set_split("h"))
+        for t_ in ("<Control><Shift>backslash", "<Control>bar", "<Control><Shift>bar"):
+            self.add_shortcut(controller, t_, lambda: self.set_split("v"))
+        self.add_shortcut(controller, "F6", lambda: self.set_split("" if self.split else "h"))
+        self.add_shortcut(controller, "<Shift>F6", lambda: self.switch_pane())
         self.add_shortcut(controller, "<Control>p", lambda: self.print_doc())
         self.add_shortcut(controller, "<Control><Shift>o", lambda: self.print_preview())
         self.add_shortcut(controller, "F2", lambda: self.rename_dialog())
@@ -1289,11 +1347,12 @@ class RPad(Gtk.Application):
         doc.buffer.connect("changed", lambda *_: self.refresh_preview_soon() if doc is self.current else None)
         doc.buffer.connect("changed", lambda *_: self.label_soon(doc))
         doc.view.get_vadjustment().connect("value-changed", lambda *_: self.follow_scroll() if doc is self.current else None)
+        self.watch_focus(doc, doc.view, 0)              # 1.8.0
         if quiet:                                       # 1.5.0: many at once (a working folder): listed after
             return doc
         self.rebuild_list()
         self.show_doc(doc)
-        doc.view.grab_focus()
+        self.view_of(doc).grab_focus()
         self.save_session_soon()
         return doc
 
@@ -1305,8 +1364,8 @@ class RPad(Gtk.Application):
             self.update_row(doc)
             self.mark_links(doc)
             self.live_full(doc)
+        self._show_in(self.active, doc)
         self.current = doc
-        self.stack.set_visible_child(doc.scroller)
         row = self._rows.get(doc)
         if row is not None and self.listbox.get_selected_row() is not row:
             self.listbox.select_row(row)
@@ -1322,7 +1381,7 @@ class RPad(Gtk.Application):
             return
         i = (order.index(self.current) + d) % len(order)
         self.show_doc(order[i])
-        order[i].view.grab_focus()
+        self.view_of(order[i]).grab_focus()
 
     def doc_changed(self, doc):
         self.update_row(doc)
@@ -1341,6 +1400,7 @@ class RPad(Gtk.Application):
             where = tilde(doc.path)                     # the file's own name, under the one shown
         self.subtitle_label.set_text(where)
         self.window.set_title("%s — %s" % (self.label(doc), APP_NAME))
+        self.update_heads()
 
     def update_tab_title(self, doc):        # (1.0.1's name, kept for anything that calls it)
         self.doc_changed(doc)
@@ -1750,34 +1810,38 @@ class RPad(Gtk.Application):
 
     # ---------------------------------------------------------------- 1.6.0: live web links
     def setup_links(self, doc):
-        b, v = doc.buffer, doc.view
+        b = doc.buffer
         tag = b.create_tag("rpad-weblink", underline=Pango.Underline.SINGLE, foreground="#1c71d8")
         tag.set_priority(b.get_tag_table().get_size() - 1)
         doc._links_due = 0
         b.connect("changed", lambda *_: self.links_soon(doc))
         b.connect("notify::cursor-position", lambda *_: self.link_actions(doc))
-        click = Gtk.GestureClick()
-        click.set_button(1)
-        click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        click.connect("pressed", lambda g, n, x, y: self.link_click(doc, g, x, y))
-        v.add_controller(click)
-        motion = Gtk.EventControllerMotion()
-        motion.connect("motion", lambda c, x, y: self.link_hover(doc, c, x, y))
-        v.add_controller(motion)
-        v.set_has_tooltip(True)
-        v.connect("query-tooltip", lambda w, x, y, kb, tip: self.link_tip(doc, x, y, tip))
-        v.connect("paste-clipboard", lambda w: self.paste_link(doc, w))
         group = Gio.SimpleActionGroup()
         for name, fn in (("open", lambda *_: self.link_do(doc, "open")), ("copy", lambda *_: self.link_do(doc, "copy"))):
             a = Gio.SimpleAction.new(name, None)
             a.connect("activate", fn)
             a.set_enabled(False)
             group.add_action(a)
-        v.insert_action_group("link", group)
         doc._link_group = group
+        self.view_links(doc, doc.view)
         self.set_view_menu(doc)
         if doc.loaded:
             self.mark_links(doc)
+
+    def view_links(self, doc, v):
+        """Ctrl+click, the pointer, the tip and pasting over words, on a view of the document (1.8.0: either half's)."""
+        click = Gtk.GestureClick()
+        click.set_button(1)
+        click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        click.connect("pressed", lambda g, n, x, y: self.link_click(doc, g, x, y, v))
+        v.add_controller(click)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", lambda c, x, y: self.link_hover(doc, c, x, y, v))
+        v.add_controller(motion)
+        v.set_has_tooltip(True)
+        v.connect("query-tooltip", lambda w, x, y, kb, tip: self.link_tip(doc, x, y, tip, v))
+        v.connect("paste-clipboard", lambda w: self.paste_link(doc, w))
+        v.insert_action_group("link", doc._link_group)
 
     # ---------------------------------------------------------------- 1.7.0: live Markdown
     def setup_live(self, doc):
@@ -1989,6 +2053,194 @@ class RPad(Gtk.Application):
         self.status.set_text("Live Markdown: %s" % ("on: formatted as you type" if self.live else "off: as typed"))
         self.save_session_soon()
 
+    # ---------------------------------------------------------------- 1.8.0: split screen
+    def view_of(self, doc, k=None):
+        """The document's view in a half (the one you're working in, unless said)."""
+        k = self.active if k is None else k
+        if k == 1:
+            self.make_view2(doc)
+            return doc.view2
+        return doc.view
+
+    def make_view2(self, doc):
+        """The document's view in the second half: the same text (typing in either shows in both), its own place."""
+        if doc.view2 is not None:
+            return
+        v = GtkSource.View.new_with_buffer(doc.buffer)
+        o = doc.view
+        v.set_show_line_numbers(o.get_show_line_numbers())
+        v.set_show_line_marks(o.get_show_line_marks())
+        v.set_auto_indent(True)
+        v.set_indent_width(4)
+        v.set_tab_width(4)
+        v.set_insert_spaces_instead_of_tabs(True)
+        v.set_monospace(False)
+        v.add_css_class("rpad-text")
+        sc = Gtk.ScrolledWindow()
+        sc.set_child(v)
+        sc.set_hexpand(True)
+        sc.set_vexpand(True)
+        doc.view2, doc.scroller2 = v, sc
+        self.apply_wrap(doc)
+        if getattr(doc, "_link_group", None) is not None:
+            self.view_links(doc, v)
+        if getattr(doc, "spell", None) is not None:
+            v.insert_action_group("spelling", doc.spell)
+        self.set_view_menu(doc)
+        v.get_vadjustment().connect("value-changed",
+                                    lambda *_: self.follow_scroll() if doc is self.current and self.active == 1 else None)
+        self.watch_focus(doc, v, 1)
+        self.stack2.add_child(sc)
+
+    def watch_focus(self, doc, v, k):
+        fc = Gtk.EventControllerFocus()
+        fc.connect("enter", lambda *_: self.pane_entered(k, doc))
+        fc.connect("leave", lambda *_: self.pane_left(k, doc))
+        v.add_controller(fc)
+
+    def pane_left(self, k, doc):
+        """Where you were in it, kept for this half (the other half may show the same document)."""
+        if doc.window is None:
+            return
+        b = doc.buffer
+        ins, sel = b.get_iter_at_mark(b.get_insert()), b.get_iter_at_mark(b.get_selection_bound())
+        if k in doc.places:
+            b.move_mark(doc.places[k][0], ins)
+            b.move_mark(doc.places[k][1], sel)
+        else:
+            doc.places[k] = (b.create_mark(None, ins, True), b.create_mark(None, sel, True))
+
+    def pane_entered(self, k, doc):
+        if doc.window is None:
+            return
+        if self.split and self.shown[1 - k] is doc and k in doc.places:
+            b = doc.buffer                              # the same document in both: back to this half's place
+            b.select_range(b.get_iter_at_mark(doc.places[k][0]), b.get_iter_at_mark(doc.places[k][1]))
+        if self.active == k and self.current is doc:
+            return
+        self.active = k
+        self.current = doc
+        row = self._rows.get(doc)
+        if row is not None and self.listbox.get_selected_row() is not row:
+            self.listbox.select_row(row)
+        self.update_title()
+        self.update_status()
+        self.refresh_preview()
+        self.save_session_soon()
+
+    def _show_in(self, k, doc):
+        if doc is None:
+            return
+        if k == 1:
+            self.make_view2(doc)
+            self.stack2.set_visible_child(doc.scroller2)
+        else:
+            self.stack.set_visible_child(doc.scroller)
+        self.shown[k] = doc
+        self.update_heads()
+
+    def focus_pane(self, k):
+        if not self.split and k == 1:
+            return
+        doc = self.shown[k]
+        if doc is not None:
+            self.view_of(doc, k).grab_focus()
+
+    def switch_pane(self):
+        if not self.split:
+            self.status.set_text("One half only: Ctrl+\\ or F6 splits the screen")
+            return
+        self.focus_pane(1 - self.active)
+
+    def set_split(self, kind):
+        """Ctrl+\\ side by side, Ctrl+Shift+\\ top and bottom; the same again (or F6) back to one."""
+        if not kind or kind == self.split:
+            if self.active == 1:
+                doc = self.shown[1]                     # the document you were working in stays
+                self.active = 0
+                if doc is not None:
+                    self.show_doc(doc)
+            self.split = ""
+            self.status.set_text("One half")
+        else:
+            was = self.split
+            self.split = kind
+            if not was:
+                doc = self.shown[0] or self.current
+                self._show_in(1, doc)
+                if doc is not None:                     # the second half where the first is, to begin with
+                    val = doc.view.get_vadjustment().get_value()
+                    GLib.timeout_add(60, lambda: (doc.view2.get_vadjustment().set_value(val), False)[1])
+            self.status.set_text("Split %s: Shift+F6 to the other half, F6 back to one" %
+                                 ("side by side" if kind == "h" else "top and bottom"))
+        self.layout_split()
+        if self.current is not None:
+            self.view_of(self.current).grab_focus()
+        self.save_session_soon()
+
+    def split_orientation(self):
+        narrow = self.window.get_width() and self.window.get_width() < 720
+        return Gtk.Orientation.VERTICAL if self.split == "v" or (self.split and narrow) else Gtk.Orientation.HORIZONTAL
+
+    def layout_split(self, *_):
+        if self.window is None:
+            return
+        on = bool(self.split)
+        self.pane_boxes[1].set_visible(on)
+        if on:
+            o = self.split_orientation()
+            self._split_placing = True                  # (turning it moves the divider: not your choice)
+            if self.panes.get_orientation() != o:
+                self.panes.set_orientation(o)
+            self._split_seen = None                     # placed at its share on the next frame
+            if not getattr(self, "_split_tick", 0):
+                self._split_tick = self.panes.add_tick_callback(self._split_frame)
+        self.update_heads()
+
+    def _split_frame(self, widget, clock):
+        """Each frame, while split: the halves turned for a narrow window, and the divider kept at its share
+        whenever their size changes (the window, the list or the preview resized)."""
+        if not self.split:
+            self._split_tick = 0
+            return GLib.SOURCE_REMOVE
+        o = self.split_orientation()
+        if self.panes.get_orientation() != o:
+            self._split_placing = True
+            self.panes.set_orientation(o)
+            self._split_seen = None
+            return GLib.SOURCE_CONTINUE
+        size = self.panes.get_width() if o == Gtk.Orientation.HORIZONTAL else self.panes.get_height()
+        if size > 80 and (size, o) != self._split_seen:
+            self._split_seen = (size, o)
+            self._split_placing = True
+            self.panes.set_position(int(size * self.split_ratio))
+            return GLib.SOURCE_CONTINUE
+        self._split_placing = False                     # a frame with nothing moved: the divider is yours again
+        return GLib.SOURCE_CONTINUE
+
+    def on_split_divider(self, *_):
+        if not self.split or getattr(self, "_split_placing", False):
+            return
+        o = self.panes.get_orientation()
+        size = self.panes.get_width() if o == Gtk.Orientation.HORIZONTAL else self.panes.get_height()
+        # only a drag: not GTK moving it as the window (or the list) is resized or the halves turned
+        if size > 80 and o == self.split_orientation() and getattr(self, "_split_seen", None) == (size, o):
+            self.split_ratio = min(0.85, max(0.15, self.panes.get_position() / size))
+            self.save_session_soon()
+
+    def update_heads(self):
+        if not hasattr(self, "pane_heads"):
+            return
+        for k in (0, 1):
+            h = self.pane_heads[k]
+            h.set_visible(bool(self.split))
+            d = self.shown[k]
+            h.set_text((("\u2022 " if d.dirty else "") + self.label(d)) if d is not None else "")
+            if self.split and k == self.active:
+                h.add_css_class("rpad-active")
+            else:
+                h.remove_css_class("rpad-active")
+
     def set_view_menu(self, doc):
         """The right-click menu: Open Link, Copy Link Address (on a link), then spelling's."""
         menu = Gio.Menu()
@@ -2001,7 +2253,9 @@ class RPad(Gtk.Application):
         sp = getattr(doc, "spell", None)
         if sp is not None:
             menu.append_section(None, sp.get_menu_model())
-        doc.view.set_extra_menu(menu)
+        for v in (doc.view, doc.view2):
+            if v is not None:
+                v.set_extra_menu(menu)
 
     def links_soon(self, doc):
         if doc._links_due:
@@ -2068,8 +2322,8 @@ class RPad(Gtk.Application):
                 return u
         return None
 
-    def link_under(self, doc, x, y):
-        v = doc.view
+    def link_under(self, doc, x, y, v=None):
+        v = v or doc.view
         bx, by = v.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
         ok, it = v.get_iter_at_location(bx, by)
         if not ok:
@@ -2079,22 +2333,23 @@ class RPad(Gtk.Application):
             return None
         return self.link_at_iter(doc, it)
 
-    def link_click(self, doc, g, x, y):
+    def link_click(self, doc, g, x, y, v=None):
         st = g.get_current_event_state()
         if not (st & Gdk.ModifierType.CONTROL_MASK):
             return
-        u = self.link_under(doc, x, y)
+        u = self.link_under(doc, x, y, v)
         if u:
             g.set_state(Gtk.EventSequenceState.CLAIMED)
             open_web(u, self.window)
             self.status.set_text("Opening %s" % u)
 
-    def link_hover(self, doc, c, x, y):
+    def link_hover(self, doc, c, x, y, v=None):
+        v = v or doc.view
         ctrl = bool(c.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK)
-        doc.view.set_cursor_from_name("pointer" if ctrl and self.link_under(doc, x, y) else "text")
+        v.set_cursor_from_name("pointer" if ctrl and self.link_under(doc, x, y, v) else "text")
 
-    def link_tip(self, doc, x, y, tip):
-        u = self.link_under(doc, x, y)
+    def link_tip(self, doc, x, y, tip, v=None):
+        u = self.link_under(doc, x, y, v)
         if not u:
             return False
         tip.set_text("%s\nCtrl+click to open (or right-click: Open Link)" % u)
@@ -2638,7 +2893,7 @@ class RPad(Gtk.Application):
             self.save_session_soon()
         elif getattr(row, "kind", "") == "doc":
             self.show_doc(row.doc)
-            row.doc.view.grab_focus()
+            self.view_of(row.doc).grab_focus()
 
     # ---------------------------------------------------------------- status, opening, saving
     def update_status(self):
@@ -2855,15 +3110,24 @@ class RPad(Gtk.Application):
         i = order.index(doc) if doc in order else 0
         self.docs.remove(doc)
         self.stack.remove(doc.scroller)
+        if doc.scroller2 is not None:                   # 1.8.0
+            self.stack2.remove(doc.scroller2)
         doc.window = None
         if self.current is doc:
             self.current = None
+        gone = [k for k in (0, 1) if self.shown[k] is doc]
+        for k in gone:
+            self.shown[k] = None
         self.rebuild_list()
         if self.current is None and self.docs:
             order = self.list_order()
             nxt = order[min(i, len(order) - 1)]
             self.show_doc(nxt)
-            nxt.view.grab_focus()
+            self.view_of(nxt).grab_focus()
+        other = 1 - self.active
+        if self.split and self.shown[other] is None and self.current is not None:
+            self._show_in(other, self.current)          # the other half: the document you're in
+        self.update_heads()
         self.save_session_soon()
 
     def on_close(self, *_):
@@ -2903,6 +3167,11 @@ class RPad(Gtk.Application):
         self.first_line_names = bool(s.get("first_line_names", True))
         self.autocorrect = bool(s.get("autocorrect", True))
         self.live = bool(s.get("live", True))
+        self.split = s.get("split") if s.get("split") in ("h", "v") else ""
+        try:
+            self.split_ratio = min(0.85, max(0.15, float(s.get("split_ratio", 0.5))))
+        except (TypeError, ValueError):
+            self.split_ratio = 0.5
         wd = s.get("workdir", DEFAULT_FOLDER) if "workdir" in s else DEFAULT_FOLDER
         wd = os.path.expanduser(wd) if isinstance(wd, str) and wd else None
         if wd == os.path.expanduser(DEFAULT_FOLDER):
@@ -2951,11 +3220,45 @@ class RPad(Gtk.Application):
                 if lone is not None:
                     self.drop_doc(lone)
             self.show_doc(pick)
-            GLib.idle_add(lambda: (pick.view.grab_focus(), False)[1])
+            GLib.idle_add(lambda: (self.view_of(pick).grab_focus(), False)[1])
             missing = len(self.session.get("documents", [])) - self.reopened
             if missing > 0:
                 self.status.set_text("%d document%s from last time %s no longer there" %
                                      (missing, "" if missing == 1 else "s", "is" if missing == 1 else "are"))
+
+    def restore_split(self):
+        """1.8.0: split as it was left, the second half's document in it, the half you were in."""
+        kind = self.split
+        if not kind or self.current is None:
+            self.split = ""
+            return
+        self.split = ""
+        p1 = self.session.get("doc1")
+        d1 = next((d for d in self.docs if p1 and d.path == p1), None)
+        if d1 is not None and d1 is not self.current:
+            self.active = 0
+            self.show_doc(d1)                           # the first half's document
+        self.set_split(kind)
+        p2 = self.session.get("doc2")
+        d2 = next((d for d in self.docs if p2 and d.path == p2), None)
+        first = self.current
+        if d2 is not None and d2 is not first:
+            self.active = 1
+            self.show_doc(d2)                           # (read and drawn, if not yet)
+        if self.session.get("active") == 1 and self.shown[1] is not None:
+            self.active = 1
+            self.current = self.shown[1]
+            GLib.idle_add(lambda: (self.focus_pane(1), False)[1])
+        else:
+            self.active = 0
+            self.current = first
+            row = self._rows.get(first)
+            if row is not None:
+                self.listbox.select_row(row)
+            GLib.idle_add(lambda: (self.focus_pane(0), False)[1])
+        self.update_title()
+        self.update_status()
+        self.update_heads()
 
     def save_session_soon(self):
         if not self._save_pending:
@@ -2979,6 +3282,9 @@ class RPad(Gtk.Application):
              "preview_shown": self.preview_shown, "preview_frac": round(self.preview_frac, 3),
              "spell": self.spell_on, "spell_lang": self.spell_lang, "print_formatted": self.print_formatted,
              "first_line_names": self.first_line_names, "autocorrect": self.autocorrect, "live": self.live,
+             "split": self.split, "split_ratio": round(self.split_ratio, 3), "active": self.active,
+             "doc1": self.shown[0].path if self.split and self.shown[0] is not None and self.shown[0].path else None,
+             "doc2": self.shown[1].path if self.split and self.shown[1] is not None and self.shown[1].path else None,
              "workdir": self.workdir or "",
              "font_family": getattr(self, "font_family", TEXT_FONT),
              "names": {d.path: d.custom for d in self.docs if d.path and d.custom},
@@ -3015,7 +3321,7 @@ class RPad(Gtk.Application):
         if found:
             a, b = found
             doc.buffer.select_range(a, b)
-            doc.view.scroll_to_iter(a, 0.15, False, 0, 0)
+            self.view_of(doc).scroll_to_iter(a, 0.15, False, 0, 0)
 
     def replace_dialog(self, *_):
         doc = self.current
@@ -3201,6 +3507,8 @@ class RPad(Gtk.Application):
         if getattr(doc, "_link_group", None) is not None:
             self.set_view_menu(doc)
         doc.view.insert_action_group("spelling", doc.spell)
+        if doc.view2 is not None:
+            doc.view2.insert_action_group("spelling", doc.spell)
         doc.spell.set_enabled(self.spell_on)
 
     def set_spell(self, on):
@@ -3288,7 +3596,7 @@ class RPad(Gtk.Application):
         """The preview keeps to the same place as the text (as a share of the way down)."""
         if not self.preview_shown or self.current is None:
             return
-        a = self.current.view.get_vadjustment()
+        a = self.view_of(self.current).get_vadjustment()
         p = self.preview.get_vadjustment() if self.preview.get_vadjustment() else self.preview_scroll.get_vadjustment()
         span = a.get_upper() - a.get_page_size()
         frac = a.get_value() / span if span > 0 else 0
@@ -3340,7 +3648,7 @@ class RPad(Gtk.Application):
                 else:
                     b.select_range(b.get_iter_at_offset(a0 + len(before)), b.get_iter_at_offset(a1 + len(before)))
         b.end_user_action()
-        doc.view.grab_focus()
+        self.view_of(doc).grab_focus()
 
     def heading(self, level):
         """Ctrl+1, Ctrl+2, Ctrl+3: the line (or lines selected) as a heading # / ## / ###; the same again,
@@ -3373,7 +3681,7 @@ class RPad(Gtk.Application):
                 ok, a = b.get_iter_at_line(ln)
                 b.insert(a, new)
         b.end_user_action()
-        doc.view.grab_focus()
+        self.view_of(doc).grab_focus()
 
     def toggle_theme(self, *_):
         self.dark = not self.dark
@@ -3385,9 +3693,11 @@ class RPad(Gtk.Application):
     def apply_wrap(self, doc):
         """Wrapped: long lines fold at the edge, at a space (or within a word too long for the line), and
         re-flow as the window or the list is resized; no sideways scrolling. Unwrapped: as 1.0.1."""
-        doc.view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR if self.wrap else Gtk.WrapMode.NONE)
-        doc.scroller.set_policy(Gtk.PolicyType.NEVER if self.wrap else Gtk.PolicyType.AUTOMATIC,
-                                Gtk.PolicyType.AUTOMATIC)
+        for v, sc in ((doc.view, doc.scroller), (doc.view2, doc.scroller2)):
+            if v is None:
+                continue
+            v.set_wrap_mode(Gtk.WrapMode.WORD_CHAR if self.wrap else Gtk.WrapMode.NONE)
+            sc.set_policy(Gtk.PolicyType.NEVER if self.wrap else Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
 
     def set_wrap(self, on):
         self.wrap = bool(on)

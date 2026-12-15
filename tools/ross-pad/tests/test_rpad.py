@@ -715,7 +715,7 @@ def fourth(app):
         elif isinstance(k, Gtk.Box) and isinstance(k.get_first_child(), Gtk.CheckButton):
             items.append(k.get_first_child().get_label())        # 1.7.0: Live Formatting, under the headings
         k = k.get_next_sibling()
-    check(items == ["Heading 1", "Heading 2", "Heading 3", "Normal Text", "Live Formatting"], "a Headings menu at the top: %s" % items)
+    check(items == ["Heading 1", "Heading 2", "Heading 3", "Normal Text", "Live Formatting", "Side by Side", "Top and Bottom", "Switch Half"], "a Headings menu at the top: %s" % items)
     # the tree: entries below and under
     ch1 = app.open_path(P("Saga/Chapter 1 - Kanvi.md"))
     notes = app.open_path(P("Saga/notes.txt"))
