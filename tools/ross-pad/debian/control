@@ -8,7 +8,8 @@ Recommends: hunspell-en-gb | hunspell-dictionary, fonts-inter-variable | fonts-i
 Maintainer: Jacob Ross
 Description: Ross Pad, a Markdown and text editor with a preview
  Ross Pad (the command rpad) is a GTK 4 editor for Markdown and plain text,
- with a preview beside the text, printing, spelling, syntax highlighting,
+ with Markdown formatted as you type (its marks hidden but on the line
+ you're on, as Typora does), a preview beside the text, printing, spelling, syntax highlighting,
  line numbers, word wrap,
  find and replace, dark mode, and keyboard shortcuts. The open documents
  are listed down the left as a tree, grouped by folder, beside the text,

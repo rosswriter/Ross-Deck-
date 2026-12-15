@@ -11,7 +11,10 @@ into it with Ctrl+S, Open and Save As starting there; ~/Ross-Pad until you choos
 disk only when shown, so a big folder stays light.
 1.6.0: live web links: addresses (https://…, www.…) and Markdown links shown as links; Ctrl+click one to open it
 in the browser (a plain click in the preview); right-click for Open Link or Copy Link Address; a web address pasted
-over words selected in a Markdown note makes them a link."""
+over words selected in a Markdown note makes them a link.
+1.7.0: live Markdown, as Typora shows it: headings large, bold, italics, strike-through, code and quotes drawn as
+you type, their marks (#, **, *, ~~, `, >, a link's address) hidden except on the line you're on, where they show
+faintly so they can be edited. The file stays plain Markdown. Ctrl+Shift+L (or Live) turns it off and on."""
 import gi, json, os, sys
 gi.require_version("Gtk", "4.0")
 gi.require_version("GtkSource", "5")
@@ -33,7 +36,7 @@ import shutil, tempfile
 from xml.sax.saxutils import escape as _esc
 
 APP_ID = "io.github.rpad.Editor"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 APP_NAME = "Ross Pad"          # 1.2.0: renamed; the command is still rpad, settings still in ~/.config/rpad
 SIDE_MIN, SIDE_DEFAULT, SIDE_STEP = 60, 260, 30      # 1.1.1: the list narrows to 60
 
@@ -317,7 +320,7 @@ class Document:
             it = self.buffer.get_start_iter()
             end = it.copy()
             end.forward_lines(12)
-            lines = self.buffer.get_text(it, end, False).splitlines()
+            lines = self.buffer.get_text(it, end, True).splitlines()
         for line in lines:
             t = line.strip().lstrip("#>*-+ \t").strip().strip("*_`").strip()
             if t:
@@ -612,6 +615,108 @@ class MdPreview(Gtk.TextView):
             b.insert_with_tags_by_name(b.get_end_iter(), text[pos:], *tags)
 
 
+import re as _re_live
+LIVE_TAGS = ("live-h1", "live-h2", "live-h3", "live-h4", "live-bold", "live-italic", "live-underline", "live-strike",
+             "live-code", "live-pre", "live-table", "live-quote", "live-mark", "live-hide", "live-rule", "live-list")
+LIVE_MAX = 600000                      # characters: a longer document is left as typed (drawing it would be slow)
+FENCE_RE = _re_live.compile(r"^\s{0,3}(```|~~~)")
+HEAD_RE = _re_live.compile(r"^(#{1,6})([ \t]+)(.*?)([ \t]+#+[ \t]*)?$")
+RULE_RE = _re_live.compile(r"^\s{0,3}([-*_])(?:\s*\1){2,}\s*$")
+QUOTE_RE = _re_live.compile(r"^(\s{0,3}(?:>\s?)+)")
+LIST_RE = _re_live.compile(r"^(\s*)([-*+]|\d+[.)])([ \t]+)(\[[ xX]\][ \t]+)?")
+
+
+def code_states(lines):
+    """1.7.0: for each line: "fence" (``` or ~~~), "code" (between them) or None."""
+    out, inside = [], None
+    for line in lines:
+        m = FENCE_RE.match(line)
+        if m and (inside is None or m.group(1) == inside):
+            out.append("fence")
+            inside = None if inside else m.group(1)
+        else:
+            out.append("code" if inside else None)
+    return out
+
+
+def live_spans(line, state):
+    """1.7.0: what to draw on a line of Markdown: [(start, end, tag)], with tag "mark" for its marks (hidden, or
+    faint on the line you're on). Positions are within the line."""
+    spans = []
+    if state == "fence":
+        return [(0, len(line), "live-pre"), (0, len(line), "mark")]
+    if state == "code":
+        return [(0, len(line), "live-pre")] if line else []
+    if not line.strip():
+        return spans
+    if line.lstrip().startswith("|"):                       # a table: as typed, its columns lined up
+        return [(0, len(line), "live-table")]
+    m = HEAD_RE.match(line)
+    if m:
+        lvl = min(4, len(m.group(1)))
+        spans.append((0, len(line), "live-h%d" % lvl))
+        spans.append((0, m.end(2), "mark"))
+        if m.group(4):
+            spans.append((m.start(4), len(line), "mark"))
+        spans += live_inline(m.group(3), m.start(3))
+        return spans
+    if RULE_RE.match(line):
+        return [(0, len(line), "live-rule")]
+    m = QUOTE_RE.match(line)
+    if m:
+        spans.append((0, len(line), "live-quote"))
+        spans.append((0, m.end(1), "mark"))
+        rest = line[m.end(1):]
+        m2 = LIST_RE.match(rest)
+        if m2:
+            spans.append((m.end(1) + m2.start(2), m.end(1) + m2.end(2), "live-list"))
+            spans += live_inline(rest[m2.end():], m.end(1) + m2.end())
+        else:
+            spans += live_inline(rest, m.end(1))
+        return spans
+    m = LIST_RE.match(line)
+    if m:
+        spans.append((m.start(2), m.end(2), "live-list"))          # the bullet or number stays, quieter
+        spans += live_inline(line[m.end():], m.end())
+        return spans
+    return live_inline(line, 0)
+
+
+def live_inline(text, base):
+    spans = []
+    for m in MdPreview.INLINE.finditer(text):
+        tok, a = m.group(0), base + m.start()
+        z = a + len(tok)
+        if m.start() > 0 and text[m.start() - 1] == "\\":
+            continue                                       # \*not italic\*
+        if tok.startswith(("**", "__")):
+            o, c, tag = 2, 2, "live-bold"
+        elif tok.startswith("<u>"):
+            o, c, tag = 3, 4, "live-underline"
+        elif tok.startswith("~~"):
+            o, c, tag = 2, 2, "live-strike"
+        elif tok.startswith("`"):
+            spans += [(a, a + 1, "mark"), (a + 1, z - 1, "live-code"), (z - 1, z, "mark")]
+            continue
+        elif tok.startswith("["):
+            if m.start() > 0 and text[m.start() - 1] == "!":
+                continue                                   # a picture: left as typed
+            close = tok.index("](") if "](" in tok else len(tok) - 1
+            spans += [(a, a + 1, "mark"), (a + close, z, "mark")]
+            spans += live_inline(tok[1:close], a + 1)
+            continue
+        elif tok.startswith("<"):
+            spans += [(a, a + 1, "mark"), (z - 1, z, "mark")]
+            continue
+        elif tok.startswith(("http://", "https://", "www.")):
+            continue                                       # an address: shown as a link already (1.6.0)
+        else:
+            o, c, tag = 1, 1, "live-italic"
+        spans += [(a, a + o, "mark"), (a + o, z - c, tag), (z - c, z, "mark")]
+        spans += live_inline(tok[o:len(tok) - c], a + o)    # bold within italic and so on
+    return spans
+
+
 class MdPrinter:
     """Formatted Markdown on paper, as the preview shows it (1.2.1): the preview's own font, its heading sizes
     (1.75, 1.45, 1.2, 1.05 times the text), its spacing, bullets, grey italic quotes, code on grey, blue links,
@@ -853,6 +958,7 @@ class RPad(Gtk.Application):
         self.autocorrect = True         # 1.4.0: corrections as you type
         self.corrections = {}
         self._label_pending = set()
+        self.live = True                # 1.7.0: Markdown drawn as you type, its marks hidden (Ctrl+Shift+L)
 
     # ---------------------------------------------------------------- start
     def do_activate(self):
@@ -920,7 +1026,7 @@ class RPad(Gtk.Application):
         header.pack_end(self.preview_btn)
         # 1.4.0: headings, from the top bar (a small button: in the top bar GTK counts a button's width twice)
         head_btn = Gtk.MenuButton(label="H")
-        head_btn.set_tooltip_text("Headings: Heading 1, 2, 3 (Ctrl+1, Ctrl+2, Ctrl+3) or Normal Text (Ctrl+0)")
+        head_btn.set_tooltip_text("Headings: Heading 1, 2, 3 (Ctrl+1, Ctrl+2, Ctrl+3) or Normal Text (Ctrl+0); Live Formatting (Ctrl+Shift+L)")
         head_btn.set_always_show_arrow(False)
         head_btn.add_css_class("rpad-hbtn")
         hpop = Gtk.Popover()
@@ -930,6 +1036,20 @@ class RPad(Gtk.Application):
             item = self.menu_item(label, keys, lambda lv=lvl: self.heading(lv), hpop)
             item.get_child().get_first_child().add_css_class("rpad-h%d" % lvl)
             hbox.append(item)
+        # 1.7.0: live Markdown, on and off (here, not a button more: the window still narrows to half a screen)
+        hbox.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        lrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+        lrow.set_margin_start(6); lrow.set_margin_end(10); lrow.set_margin_top(4); lrow.set_margin_bottom(2)
+        self.live_btn = Gtk.CheckButton(label="Live Formatting")
+        self.live_btn.set_hexpand(True)
+        self.live_btn.set_tooltip_text("Markdown shown formatted as you type, its marks hidden but on the line you're on")
+        self.live_btn.set_active(self.live)
+        self.live_btn.connect("toggled", lambda b: self.set_live(b.get_active()))
+        lrow.append(self.live_btn)
+        lk = Gtk.Label(label="Ctrl+Shift+L")
+        lk.add_css_class("dim-label")
+        lrow.append(lk)
+        hbox.append(lrow)
         hpop.set_child(hbox)
         head_btn.set_popover(hpop)
         header.pack_start(head_btn)             # beside New, Open, Save (the window still narrows to about 520)
@@ -1075,6 +1195,7 @@ class RPad(Gtk.Application):
         self.add_shortcut(controller, "<Alt>z", lambda: self.wrap_btn.set_active(not self.wrap))
         self.add_shortcut(controller, "<Control><Shift>p", lambda: self.preview_btn.set_active(not self.preview_shown))
         self.add_shortcut(controller, "F7", lambda: self.set_spell(not self.spell_on))
+        self.add_shortcut(controller, "<Control><Shift>l", lambda: self.live_btn.set_active(not self.live))
         self.add_shortcut(controller, "<Control>p", lambda: self.print_doc())
         self.add_shortcut(controller, "<Control><Shift>o", lambda: self.print_preview())
         self.add_shortcut(controller, "F2", lambda: self.rename_dialog())
@@ -1157,6 +1278,7 @@ class RPad(Gtk.Application):
             doc.buffer.set_language(GtkSource.LanguageManager.get_default().get_language("markdown"))
         doc.buffer.connect_after("insert-text", self.maybe_correct)
         self.setup_links(doc)                           # 1.6.0: live web links
+        self.setup_live(doc)                            # 1.7.0: live Markdown
         if after is not None and after in self.docs:
             block = [after] + self.descendants(after)
             self.docs.insert(max(self.docs.index(d) for d in block) + 1, doc)
@@ -1182,6 +1304,7 @@ class RPad(Gtk.Application):
             doc.ensure_loaded()
             self.update_row(doc)
             self.mark_links(doc)
+            self.live_full(doc)
         self.current = doc
         self.stack.set_visible_child(doc.scroller)
         row = self._rows.get(doc)
@@ -1656,6 +1779,216 @@ class RPad(Gtk.Application):
         if doc.loaded:
             self.mark_links(doc)
 
+    # ---------------------------------------------------------------- 1.7.0: live Markdown
+    def setup_live(self, doc):
+        b = doc.buffer
+        t = b.create_tag
+        grey = MdPreview._rgba
+        t("live-h1", weight=Pango.Weight.BOLD, scale=1.75, pixels_above_lines=10, pixels_below_lines=6)
+        t("live-h2", weight=Pango.Weight.BOLD, scale=1.45, pixels_above_lines=8, pixels_below_lines=4)
+        t("live-h3", weight=Pango.Weight.BOLD, scale=1.2, pixels_above_lines=6, pixels_below_lines=3)
+        t("live-h4", weight=Pango.Weight.BOLD, scale=1.05, pixels_above_lines=4)
+        t("live-bold", weight=Pango.Weight.BOLD)
+        t("live-italic", style=Pango.Style.ITALIC)
+        t("live-underline", underline=Pango.Underline.SINGLE)
+        t("live-strike", strikethrough=True)
+        t("live-code", family="monospace", background_rgba=grey(0.5, 0.5, 0.5, 0.18))
+        t("live-pre", family="monospace", paragraph_background_rgba=grey(0.5, 0.5, 0.5, 0.12))
+        t("live-table", family="monospace")
+        t("live-quote", style=Pango.Style.ITALIC, left_margin=22, foreground_rgba=grey(0.45, 0.45, 0.45, 1))
+        t("live-list", foreground_rgba=grey(0.5, 0.5, 0.5, 0.95), weight=Pango.Weight.BOLD)
+        t("live-rule", foreground_rgba=grey(0.5, 0.5, 0.5, 0.6))
+        t("live-mark", foreground_rgba=grey(0.5, 0.5, 0.5, 0.65), weight=Pango.Weight.NORMAL,
+          style=Pango.Style.NORMAL, scale=0.9)
+        t("live-hide", invisible=True)
+        doc._live_on = False
+        doc._live_due = 0
+        doc._live_full_due = True
+        doc._live_edit = None           # (mark, mark): the lines typed in since the last drawing
+        doc._live_shown = None          # (mark, mark): the lines showing their marks (the line you're on)
+        b.connect_after("insert-text", lambda b_, it, text, n: self.live_typed(doc, it.get_offset() - len(text),
+                                                                                 it.get_offset(), text))
+        b.connect("delete-range", lambda b_, a, z: self.live_deleting(doc, a, z))
+        b.connect_after("delete-range", lambda b_, a, z: self.live_typed(doc, a.get_offset(), a.get_offset(), ""))
+        b.connect("notify::cursor-position", lambda *_: self.live_soon(doc, 0))
+        b.connect("mark-set", lambda b_, it, mk: self.live_soon(doc, 0) if mk is b_.get_selection_bound() else None)
+        if doc.loaded:
+            self.live_full(doc)
+
+    def live_wanted(self, doc):
+        return (self.live and doc.loaded and self.is_markdown(doc)
+                and doc.buffer.get_char_count() <= LIVE_MAX)
+
+    def live_typed(self, doc, a, z, text):
+        if not getattr(doc, "_live_on", False) or doc._loading:
+            if doc._loading:
+                doc._live_full_due = True
+            return
+        if "```" in text or "~~~" in text:
+            doc._live_full_due = True               # a code block begun or ended: everything after it changes
+        b = doc.buffer
+        if doc._live_edit is None:
+            doc._live_edit = (b.create_mark(None, b.get_iter_at_offset(a), True),
+                              b.create_mark(None, b.get_iter_at_offset(z), False))
+        else:
+            ms, me = doc._live_edit
+            if a < b.get_iter_at_mark(ms).get_offset():
+                b.move_mark(ms, b.get_iter_at_offset(a))
+            if z > b.get_iter_at_mark(me).get_offset():
+                b.move_mark(me, b.get_iter_at_offset(z))
+        self.live_soon(doc, 40)
+
+    def live_deleting(self, doc, a, z):
+        if getattr(doc, "_live_on", False):
+            gone = doc.buffer.get_text(a, z, True)
+            if "```" in gone or "~~~" in gone:
+                doc._live_full_due = True
+
+    def live_soon(self, doc, ms=40):
+        if not getattr(doc, "_live_on", False) or doc._live_due:
+            return
+        doc._live_due = GLib.timeout_add(ms, lambda: self.live_pass(doc)) if ms else \
+            GLib.idle_add(lambda: self.live_pass(doc))
+
+    def live_shown_lines(self, doc):
+        """The lines showing their marks: the line you're on, or the lines of a selection."""
+        b = doc.buffer
+        a = b.get_iter_at_mark(b.get_insert()).get_line()
+        z = b.get_iter_at_mark(b.get_selection_bound()).get_line()
+        if a > z:
+            a, z = z, a
+        return a, min(z, a + 400)
+
+    def _line_bounds(self, b, ln):
+        ok, a = b.get_iter_at_line(ln)
+        if not ok:
+            return None, None
+        z = a.copy()
+        if not z.ends_line():
+            z.forward_to_line_end()
+        return a, z
+
+    def live_draw_line(self, doc, ln, state, shown):
+        b = doc.buffer
+        a, z = self._line_bounds(b, ln)
+        if a is None:
+            return
+        nxt = z.copy()
+        nxt.forward_char()                          # its line break too (headings' spacing hangs on it)
+        for name in LIVE_TAGS:
+            b.remove_tag_by_name(name, a, nxt)
+        line = b.get_text(a, z, True)
+        base = a.get_offset()
+        for s_, e_, tag in live_spans(line, state):
+            if e_ <= s_:
+                continue
+            if tag == "mark":
+                tag = "live-mark" if shown else "live-hide"
+            b.apply_tag_by_name(tag, b.get_iter_at_offset(base + s_), b.get_iter_at_offset(base + e_))
+
+    def live_full(self, doc):
+        """Every line drawn again (or, live Markdown off, drawn as typed)."""
+        doc._live_full_due = False
+        b = doc.buffer
+        if doc._live_edit is not None:
+            for mk in doc._live_edit:
+                b.delete_mark(mk)
+            doc._live_edit = None
+        want = self.live_wanted(doc)
+        if not want and not getattr(doc, "_live_on", False):
+            return False
+        a, z = b.get_bounds()
+        for name in LIVE_TAGS:
+            b.remove_tag_by_name(name, a, z)
+        doc._live_on = bool(want)
+        b.set_highlight_syntax(not want)            # the plain colours of Markdown: not over the formatting
+        if not want:
+            self._live_forget_shown(doc)
+            return False
+        lines = b.get_text(a, z, True).split("\n")
+        doc._live_states = code_states(lines)
+        s0, s1 = self.live_shown_lines(doc)
+        off = 0
+        for i, line in enumerate(lines):
+            shown = s0 <= i <= s1
+            for s_, e_, tag in live_spans(line, doc._live_states[i]):
+                if e_ <= s_:
+                    continue
+                if tag == "mark":
+                    tag = "live-mark" if shown else "live-hide"
+                b.apply_tag_by_name(tag, b.get_iter_at_offset(off + s_), b.get_iter_at_offset(off + e_))
+            off += len(line) + 1
+        self._live_remember_shown(doc, s0, s1)
+        return False
+
+    def _live_forget_shown(self, doc):
+        if doc._live_shown is not None:
+            for mk in doc._live_shown:
+                doc.buffer.delete_mark(mk)
+            doc._live_shown = None
+
+    def _live_remember_shown(self, doc, s0, s1):
+        b = doc.buffer
+        self._live_forget_shown(doc)
+        a, _ = self._line_bounds(b, s0)
+        _, z = self._line_bounds(b, s1)
+        if a is not None and z is not None:
+            doc._live_shown = (b.create_mark(None, a, True), b.create_mark(None, z, False))
+
+    def live_pass(self, doc):
+        """After typing or moving: the lines typed in drawn again, and the marks shown on the line you're on
+        (hidden again on the one you left)."""
+        doc._live_due = 0
+        if doc.window is None or not getattr(doc, "_live_on", False):
+            return False
+        b = doc.buffer
+        if doc._live_full_due or not self.live_wanted(doc):
+            return self.live_full(doc)
+        lines_now = b.get_line_count()
+        dirty = set()
+        if doc._live_edit is not None:
+            ms, me = doc._live_edit
+            l0, l1 = b.get_iter_at_mark(ms).get_line(), b.get_iter_at_mark(me).get_line()
+            dirty.update(range(l0, l1 + 1))
+            b.delete_mark(ms)
+            b.delete_mark(me)
+            doc._live_edit = None
+            # lines added or taken away (a new line in a code block, say): the states again, from the text
+            # (typing within a line can't change them: a ``` typed or deleted draws everything again)
+            if len(doc._live_states) != lines_now:
+                a, z = b.get_bounds()
+                doc._live_states = code_states(b.get_text(a, z, True).split("\n"))
+        if len(doc._live_states) != lines_now:
+            return self.live_full(doc)
+        for ln in dirty:                            # a ``` finished (or spoilt) one key at a time
+            if 0 <= ln < lines_now:
+                a, z = self._line_bounds(b, ln)
+                if a is not None and bool(FENCE_RE.match(b.get_text(a, z, True))) != (doc._live_states[ln] == "fence"):
+                    return self.live_full(doc)
+        old = None
+        if doc._live_shown is not None:
+            old = (b.get_iter_at_mark(doc._live_shown[0]).get_line(), b.get_iter_at_mark(doc._live_shown[1]).get_line())
+        s0, s1 = self.live_shown_lines(doc)
+        if old != (s0, s1):
+            if old is not None:
+                dirty.update(range(old[0], old[1] + 1))
+            dirty.update(range(s0, s1 + 1))
+        for ln in sorted(dirty):
+            if 0 <= ln < lines_now:
+                self.live_draw_line(doc, ln, doc._live_states[ln], s0 <= ln <= s1)
+        self._live_remember_shown(doc, s0, s1)
+        return False
+
+    def set_live(self, on):
+        self.live = bool(on)
+        if self.live_btn.get_active() != self.live:
+            self.live_btn.set_active(self.live)
+        for d in self.docs:
+            if d.loaded:
+                self.live_full(d)
+        self.status.set_text("Live Markdown: %s" % ("on: formatted as you type" if self.live else "off: as typed"))
+        self.save_session_soon()
+
     def set_view_menu(self, doc):
         """The right-click menu: Open Link, Copy Link Address (on a link), then spelling's."""
         menu = Gio.Menu()
@@ -1684,7 +2017,7 @@ class RPad(Gtk.Application):
         a, z = b.get_bounds()
         b.remove_tag_by_name("rpad-weblink", a, z)
         ranges = []
-        text = b.get_text(a, z, False) if b.get_char_count() <= 400000 else ""
+        text = b.get_text(a, z, True) if b.get_char_count() <= 400000 else ""
         if "://" in text or "www." in text or "mailto:" in text:
             off = 0
             for line in text.split("\n"):
@@ -1728,7 +2061,7 @@ class RPad(Gtk.Application):
         le = ls.copy()
         if not le.ends_line():
             le.forward_to_line_end()
-        line = doc.buffer.get_text(ls, le, False)
+        line = doc.buffer.get_text(ls, le, True)
         col = it.get_line_offset()
         for s_, e_, u in links_in(line):
             if s_ <= col < e_ or (col == e_ and col > s_ and it.ends_line()):
@@ -1806,7 +2139,7 @@ class RPad(Gtk.Application):
                     b.insert_at_cursor(text)
                 return
             s_, e_ = b.get_selection_bounds()
-            words = b.get_text(s_, e_, False)
+            words = b.get_text(s_, e_, True)
             b.begin_user_action()
             b.delete(s_, e_)
             if is_web(text) and "\n" not in words and "](" not in words:
@@ -1986,7 +2319,7 @@ class RPad(Gtk.Application):
             if not (ch.isalnum() or ch in "'’"):
                 start.forward_char()
                 break
-        word = buf.get_text(start, end, False)
+        word = buf.get_text(start, end, True)
         if not word or not any(c.isalpha() for c in word):
             return
         right = self.corrections.get(word.lower())
@@ -2002,7 +2335,7 @@ class RPad(Gtk.Application):
 
         def fix():
             s_, e_ = buf.get_iter_at_mark(a), buf.get_iter_at_mark(b)
-            if buf.get_text(s_, e_, False) == word:
+            if buf.get_text(s_, e_, True) == word:
                 buf.begin_user_action()                 # Ctrl+Z takes the correction back
                 buf.delete(s_, e_)
                 buf.insert(buf.get_iter_at_mark(a), right)
@@ -2053,7 +2386,7 @@ class RPad(Gtk.Application):
             b = doc.buffer
             if b.get_has_selection():
                 s_, e_ = b.get_selection_bounds()
-                wrong = b.get_text(s_, e_, False).strip()
+                wrong = b.get_text(s_, e_, True).strip()
             else:
                 it = b.get_iter_at_mark(b.get_insert())
                 s_, e_ = it.copy(), it.copy()
@@ -2061,7 +2394,7 @@ class RPad(Gtk.Application):
                     s_.backward_word_start()
                 if not e_.ends_word():
                     e_.forward_word_end()
-                wrong = b.get_text(s_, e_, False).strip()
+                wrong = b.get_text(s_, e_, True).strip()
         win = Gtk.Window(title="Add a Correction", transient_for=self.window, modal=True)
         win.set_default_size(360, -1)
         g = Gtk.Grid(column_spacing=10, row_spacing=8)
@@ -2372,6 +2705,8 @@ class RPad(Gtk.Application):
             self.save_as_dialog()
 
     def doc_saved(self, doc):
+        if self.live and doc.loaded and bool(getattr(doc, "_live_on", False)) != bool(self.live_wanted(doc)):
+            self.live_full(doc)                         # 1.7.0: saved as .md (or .txt): drawn (or not) from now
         if doc.path == corrections_path():          # 1.4.0: the corrections list, used at once
             self.reload_corrections()
             self.status.set_text("Corrections saved: %d in use" % len(self.corrections))
@@ -2404,7 +2739,7 @@ class RPad(Gtk.Application):
             stem = doc.custom if doc is not None and doc.custom else ""
             if doc is not None and not stem:
                 start, end = doc.buffer.get_bounds()
-                for line in doc.buffer.get_text(start, end, False).splitlines():
+                for line in doc.buffer.get_text(start, end, True).splitlines():
                     t = line.strip().lstrip("#>*-+ \t").strip().strip("*_`").strip()
                     if t:
                         stem = t
@@ -2567,6 +2902,7 @@ class RPad(Gtk.Application):
         self.print_formatted = bool(s.get("print_formatted", True))
         self.first_line_names = bool(s.get("first_line_names", True))
         self.autocorrect = bool(s.get("autocorrect", True))
+        self.live = bool(s.get("live", True))
         wd = s.get("workdir", DEFAULT_FOLDER) if "workdir" in s else DEFAULT_FOLDER
         wd = os.path.expanduser(wd) if isinstance(wd, str) and wd else None
         if wd == os.path.expanduser(DEFAULT_FOLDER):
@@ -2642,7 +2978,7 @@ class RPad(Gtk.Application):
              "wrap": self.wrap, "save_type": self.save_type,
              "preview_shown": self.preview_shown, "preview_frac": round(self.preview_frac, 3),
              "spell": self.spell_on, "spell_lang": self.spell_lang, "print_formatted": self.print_formatted,
-             "first_line_names": self.first_line_names, "autocorrect": self.autocorrect,
+             "first_line_names": self.first_line_names, "autocorrect": self.autocorrect, "live": self.live,
              "workdir": self.workdir or "",
              "font_family": getattr(self, "font_family", TEXT_FONT),
              "names": {d.path: d.custom for d in self.docs if d.path and d.custom},
@@ -2734,7 +3070,7 @@ class RPad(Gtk.Application):
 
         def begin(op_, ctx):
             start, end = doc.buffer.get_bounds()
-            text = doc.buffer.get_text(start, end, False)
+            text = doc.buffer.get_text(start, end, True)
             if self._print_formatted:                  # laid out here, with real heading sizes and spacing
                 pr = MdPrinter(text, doc.name(), self.preview.get_pango_context().get_font_description())
                 op_.set_n_pages(pr.paginate(ctx))
@@ -2945,7 +3281,7 @@ class RPad(Gtk.Application):
             return
         b = self.current.buffer
         start, end = b.get_bounds()
-        self.preview.show_markdown(b.get_text(start, end, False))
+        self.preview.show_markdown(b.get_text(start, end, True))
         GLib.idle_add(lambda: (self.follow_scroll(), False)[1])
 
     def follow_scroll(self):
@@ -2976,7 +3312,7 @@ class RPad(Gtk.Application):
                     s_.backward_word_start()
                 if not e_.ends_word():
                     e_.forward_word_end()
-        text = b.get_text(s_, e_, False)
+        text = b.get_text(s_, e_, True)
         a0, a1 = s_.get_offset(), e_.get_offset()
         b.begin_user_action()
         # already marked (inside or just outside the selection): take the marks off
@@ -2989,10 +3325,10 @@ class RPad(Gtk.Application):
         else:
             o0 = b.get_iter_at_offset(max(0, a0 - len(before)))
             o1 = b.get_iter_at_offset(a1 + len(after))
-            if a0 >= len(before) and b.get_text(o0, b.get_iter_at_offset(a0), False) == before and \
-                    b.get_text(b.get_iter_at_offset(a1), o1, False) == after and \
-                    not (before == "*" and b.get_text(b.get_iter_at_offset(max(0, a0 - 2)), b.get_iter_at_offset(a0), False) == "**"
-                         and b.get_text(b.get_iter_at_offset(a1), b.get_iter_at_offset(a1 + 2), False) == "**"):
+            if a0 >= len(before) and b.get_text(o0, b.get_iter_at_offset(a0), True) == before and \
+                    b.get_text(b.get_iter_at_offset(a1), o1, True) == after and \
+                    not (before == "*" and b.get_text(b.get_iter_at_offset(max(0, a0 - 2)), b.get_iter_at_offset(a0), True) == "**"
+                         and b.get_text(b.get_iter_at_offset(a1), b.get_iter_at_offset(a1 + 2), True) == "**"):
                 b.delete(b.get_iter_at_offset(a1), b.get_iter_at_offset(a1 + len(after)))
                 b.delete(b.get_iter_at_offset(a0 - len(before)), b.get_iter_at_offset(a0))
                 b.select_range(b.get_iter_at_offset(a0 - len(before)), b.get_iter_at_offset(a1 - len(before)))
@@ -3027,7 +3363,7 @@ class RPad(Gtk.Application):
             z = a.copy()
             if not z.ends_line():
                 z.forward_to_line_end()
-            line = b.get_text(a, z, False)
+            line = b.get_text(a, z, True)
             m = re.match(r"^(#{1,6})\s+", line)
             cur = len(m.group(1)) if m else 0
             body = line[m.end():] if m else line

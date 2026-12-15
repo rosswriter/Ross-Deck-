@@ -294,7 +294,7 @@ def first(app):
             if it.starts_tag(tag):
                 e = it.copy()
                 e.forward_to_tag_toggle(tag)
-                out.append(doc.buffer.get_text(it, e, False))
+                out.append(doc.buffer.get_text(it, e, True))
             if not it.forward_to_tag_toggle(tag):
                 break
         return out
@@ -335,12 +335,12 @@ def first(app):
     b = md.buffer
 
     def sel(word):
-        t = b.get_text(*b.get_bounds(), False)
+        t = b.get_text(*b.get_bounds(), True)
         i = t.index(word)
         b.select_range(b.get_iter_at_offset(i), b.get_iter_at_offset(i + len(word)))
 
     def text():
-        return b.get_text(*b.get_bounds(), False)
+        return b.get_text(*b.get_bounds(), True)
     b.place_cursor(b.get_start_iter())
     app.heading(1)
     check(text().startswith("# The Harbour\n"), "Ctrl+1: # heading")
@@ -375,12 +375,12 @@ def first(app):
     pump(0.6)
     check(app.preview_shown and app.preview_scroll.get_visible(), "Preview (Ctrl+Shift+P): beside the text")
     pv = app.preview.get_buffer()
-    ptext = pv.get_text(*pv.get_bounds(), False)
+    ptext = pv.get_text(*pv.get_bounds(), True)
     check(ptext.startswith("The Harbour\n") and "#" not in ptext and "**" not in ptext and "<u>" not in ptext,
           "the Markdown shown, without its marks: %r" % ptext[:60])
 
     def tags_at(word):
-        i = pv.get_text(*pv.get_bounds(), False).index(word)
+        i = pv.get_text(*pv.get_bounds(), True).index(word)
         return [t.get_property("name") for t in pv.get_iter_at_offset(i + 1).get_tags() if t.get_property("name")]
     check("h1" in tags_at("Harbour"), "a heading, big")
     check("italic" in tags_at("dusk") and "underline" in tags_at("bonito") and "bold" in tags_at("counted"),
@@ -667,7 +667,7 @@ def type_into(doc, text):
 
 def text_of(doc):
     a, b = doc.buffer.get_bounds()
-    return doc.buffer.get_text(a, b, False)
+    return doc.buffer.get_text(a, b, True)
 
 
 def fourth(app):
@@ -710,9 +710,12 @@ def fourth(app):
     items = []
     k = hb.get_popover().get_child().get_first_child()
     while k is not None:
-        items.append(k.get_child().get_first_child().get_text())
+        if isinstance(k, Gtk.Button):
+            items.append(k.get_child().get_first_child().get_text())
+        elif isinstance(k, Gtk.Box) and isinstance(k.get_first_child(), Gtk.CheckButton):
+            items.append(k.get_first_child().get_label())        # 1.7.0: Live Formatting, under the headings
         k = k.get_next_sibling()
-    check(items == ["Heading 1", "Heading 2", "Heading 3", "Normal Text"], "a Headings menu at the top: %s" % items)
+    check(items == ["Heading 1", "Heading 2", "Heading 3", "Normal Text", "Live Formatting"], "a Headings menu at the top: %s" % items)
     # the tree: entries below and under
     ch1 = app.open_path(P("Saga/Chapter 1 - Kanvi.md"))
     notes = app.open_path(P("Saga/notes.txt"))
@@ -1002,7 +1005,7 @@ def eighth(app):
     links = sorted(n for n in names if n.startswith("link:"))
     check("link:https://peepaltreepress.com" in links and "link:https://www.bbc.co.uk" in links,
           "the preview: Markdown links and plain addresses are links (%d)" % len(links))
-    pt = pb.get_text(pb.get_start_iter(), pb.get_end_iter(), False)
+    pt = pb.get_text(pb.get_start_iter(), pb.get_end_iter(), True)
     k = pt.index("Peepal Tree")
     rr = pv.get_iter_location(pb.get_iter_at_offset(k + 2))
     px, py = pv.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rr.x + 2, rr.y + rr.height // 2)
