@@ -181,6 +181,7 @@ class X11DisplayComponent(private val logFile: File) : SessionPart() {
         val tmp = File(root, "tmp")
         val sockets = File(tmp, ".X11-unix")
         sockets.mkdirs()
+        X11Menu.prepare(root)                       // `rdmenu`: the menu without the swipe
         tmp.setWritable(true, false)
         sockets.setWritable(true, false)
         // what an earlier X server left behind would stop this one

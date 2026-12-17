@@ -43,7 +43,79 @@ object X11Menu {
 
     const val X11_GPU = "rossdeskX11Gpu"
 
+    // ---- the menu without the swipe: `rdmenu` in Linux, or RossDesk Menu in its applications menu (Jacob, Dec 2026)
+    /** The X window in view, the one the menu opens over. */
+    @Volatile private var shown: Activity? = null
+    private var watcher: android.os.FileObserver? = null
+    private const val ASK = "menu"
+
+    private val RDMENU = """#!/bin/sh
+# RossDesk: opens RossDesk's menu over this desktop (touch input, GPU, keyboard, the X window's settings, Log Out,
+# Quit to Android), as the swipe in from the screen's edge does. Put on the panel as "RossDesk Menu".
+mkdir -p /tmp/.rossdesk 2>/dev/null
+f=/tmp/.rossdesk/menu.${'$'}${'$'}
+: > "${'$'}f" && mv -f "${'$'}f" /tmp/.rossdesk/menu
+"""
+
+    private val RDMENU_DESKTOP = """[Desktop Entry]
+Type=Application
+Name=RossDesk Menu
+GenericName=RossDesk settings
+Comment=Touch input, GPU, keyboard, Log Out and Quit to Android, without the swipe
+Exec=rdmenu
+Icon=preferences-desktop
+Terminal=false
+Categories=Settings;System;
+Keywords=rossdesk;menu;touch;gpu;keyboard;settings;
+"""
+
+    /**
+     * Each time the X server starts: the `rdmenu` command and its menu entry put in Linux, and its /tmp/.rossdesk
+     * watched; `rdmenu` leaves a file there and the menu opens over the X window, as if swiped.
+     */
+    fun prepare(root: File) {
+        runCatching {
+            val bin = File(root, "usr/local/bin/rdmenu")
+            bin.parentFile?.mkdirs()
+            if (!bin.isFile || bin.readText() != RDMENU) bin.writeText(RDMENU)
+            bin.setReadable(true, false)
+            bin.setExecutable(true, false)
+            val entry = File(root, "usr/share/applications/rossdesk-menu.desktop")
+            entry.parentFile?.mkdirs()
+            if (!entry.isFile || entry.readText() != RDMENU_DESKTOP) entry.writeText(RDMENU_DESKTOP)
+            entry.setReadable(true, false)
+        }
+        val dir = File(root, "tmp/.rossdesk")
+        dir.mkdirs()
+        dir.setWritable(true, false)
+        dir.setReadable(true, false)
+        dir.setExecutable(true, false)
+        File(dir, ASK).delete()
+        watcher?.stopWatching()
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        @Suppress("DEPRECATION")
+        val w = object : android.os.FileObserver(dir.path, MOVED_TO or CLOSE_WRITE or CREATE) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path != ASK) return
+                File(dir, ASK).delete()
+                main.post { shown?.let { if (!it.isFinishing) show(it) } }
+            }
+        }
+        w.startWatching()
+        watcher = w
+    }
+
     fun install(context: android.content.Context) {
+        (context.applicationContext as? android.app.Application)?.registerActivityLifecycleCallbacks(
+            object : android.app.Application.ActivityLifecycleCallbacks {
+                override fun onActivityResumed(a: Activity) { if (a is com.termux.x11.MainActivity) shown = a }
+                override fun onActivityPaused(a: Activity) { if (a === shown) shown = null }
+                override fun onActivityDestroyed(a: Activity) { if (a === shown) shown = null }
+                override fun onActivityCreated(a: Activity, b: android.os.Bundle?) {}
+                override fun onActivityStarted(a: Activity) {}
+                override fun onActivityStopped(a: Activity) {}
+                override fun onActivitySaveInstanceState(a: Activity, b: android.os.Bundle) {}
+            })
         com.termux.x11.RossDeskHooks.longPressRightClick =
             android.preference.PreferenceManager.getDefaultSharedPreferences(context).getBoolean(LONG_PRESS, true)
         com.termux.x11.RossDeskHooks.menu = java.util.function.Consumer { activity -> activity.runOnUiThread { show(activity) } }
