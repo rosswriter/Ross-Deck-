@@ -20,7 +20,7 @@ import time
 import uuid
 
 APP = "Ross Sync"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 HOME = os.path.expanduser("~")
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ross-sync")
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "ross-sync")
@@ -291,10 +291,55 @@ def conflicts_in(text):
         len(re.findall(r"(?i)older copy\d", text or ""))
 
 
+def drive_mkdir(drive_path):
+    """Make a folder on Drive (and the folders it's in), if it isn't there yet."""
+    if is_fake_remote():
+        os.makedirs(rpath(drive_path), exist_ok=True)
+        return
+    out = subprocess.run(base_cmd() + ["mkdir", rpath(drive_path)], capture_output=True, text=True, timeout=120)
+    if out.returncode:
+        raise RuntimeError(last_error(out.stderr) or "Couldn't make the folder on Google Drive.")
+
+
+def place_problem(cfg, local):
+    """Why a folder on this computer can't be sent up to Drive as a new item, or "" (1.3.0)."""
+    a = os.path.abspath(local)
+    if not os.path.isdir(a):
+        return "That folder isn't there any more."
+    if a in (os.path.abspath(HOME), os.sep):
+        return "That's your whole home folder: choose the folder you want on Drive instead."
+    home = os.path.abspath(cfg["home"])
+    if a == home or a.startswith(home + os.sep):
+        return ("That folder is inside %s, which Ross Sync already keeps as on Drive. Add it with Add from "
+                "Google Drive instead, or choose a folder outside it." % tilde_path(home))
+    if any(i["kind"] == "whole" for i in cfg["items"]):
+        return ("Your whole Google Drive is already synced, into %s: move the folder in there (laid out as on Drive), "
+                "and it goes up with the rest." % tilde_path(home))
+    for i in cfg["items"]:
+        b = os.path.abspath(i["local"] if i["kind"] != "file" else os.path.dirname(i["local"]))
+        if i["kind"] == "file":
+            continue
+        if a == b or a.startswith(b + os.sep):
+            return "That folder is already synced, as part of “%s”." % i["name"]
+        if b.startswith(a + os.sep):
+            return "“%s”, inside that folder, is already synced on its own: remove it first, then add the folder." % i["name"]
+    return ""
+
+
+def tilde_path(p):
+    return "~" + p[len(HOME):] if p == HOME or p.startswith(HOME + os.sep) else p
+
+
 def run_item(cfg, item, log=None):
     """Sync one item now (blocking). Returns (ok, message, conflicts)."""
     if covered_by_whole(cfg, item):
         return True, "Synced with the whole Drive", 0
+    if item.get("from_here") and not item.get("first_done"):
+        # 1.3.0: a folder sent up from this computer: its place on Drive is made first
+        try:
+            drive_mkdir(item["drive"])
+        except Exception as e:      # noqa: BLE001
+            return False, str(e), 0
     cmd, local = sync_cmd(cfg, item, resync=not item.get("first_done"))
     os.makedirs(local, exist_ok=True)
     out = subprocess.run(cmd, capture_output=True, text=True)
@@ -860,6 +905,109 @@ def main():
             p = os.path.abspath(self.where.path)
             return None if p == os.path.abspath(self.cfg["home"]) else p
 
+    # ---------- 1.3.0: Add from This Computer (a folder here, sent up to Drive and kept in sync both ways)
+    class UpDialog(QDialog):
+        def __init__(self, parent, cfg, local):
+            super().__init__(parent)
+            self.cfg = cfg
+            self.local = local
+            self.setWindowTitle("Add from This Computer")
+            self.resize(560, 560)
+            lay = QVBoxLayout(self)
+            t = QLabel("<b>%s</b> will go up to Google Drive and be kept in sync both ways, newer over older. "
+                       "It stays where it is on this computer." % tilde(local).replace("&", "&amp;").replace("<", "&lt;"))
+            t.setWordWrap(True)
+            lay.addWidget(t)
+            nr = QHBoxLayout()
+            nr.addWidget(QLabel("Call it on Drive"))
+            self.name = QLineEdit(os.path.basename(local.rstrip("/")))
+            self.name.textChanged.connect(self.show_where)
+            nr.addWidget(self.name, 1)
+            lay.addLayout(nr)
+            lay.addWidget(QLabel("Put it on Drive in (choose a folder, or leave it in My Drive):"))
+            self.taken = {}             # Drive folder -> names already in it
+            self.tree = QTreeWidget()
+            self.tree.setHeaderHidden(True)
+            self.tree.setUniformRowHeights(True)
+            self.tree.itemExpanded.connect(self.expand)
+            self.tree.currentItemChanged.connect(lambda *_: self.show_where())
+            finger(self.tree)
+            top = QTreeWidgetItem(["My Drive"])
+            top.setIcon(0, DRIVE_ICON)
+            top.setData(0, Qt.ItemDataRole.UserRole, "")
+            self.tree.addTopLevelItem(top)
+            lay.addWidget(self.tree, 1)
+            self.where = QLabel()
+            self.where.setWordWrap(True)
+            self.where.setStyleSheet("color: %s; font-size: 12px;" % C["dim"])
+            lay.addWidget(self.where)
+            bot = QHBoxLayout()
+            bot.addStretch(1)
+            cancel = QPushButton("Cancel")
+            cancel.clicked.connect(self.reject)
+            self.add = QPushButton("Add")
+            self.add.setObjectName("main")
+            self.add.clicked.connect(self.accept)
+            bot.addWidget(cancel)
+            bot.addWidget(self.add)
+            lay.addLayout(bot)
+            self.fill(top, "")
+            top.setExpanded(True)
+            self.tree.setCurrentItem(top)
+
+        def fill(self, parent, path):
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                entries = list_drive(path)
+            except Exception as e:      # noqa: BLE001
+                QApplication.restoreOverrideCursor()
+                parent.addChild(QTreeWidgetItem(["Couldn't read this folder: " + str(e)]))
+                return
+            QApplication.restoreOverrideCursor()
+            self.taken[path] = {e["name"] for e in entries}
+            for e in entries:
+                if not e["dir"]:
+                    continue
+                it = QTreeWidgetItem([e["name"]])
+                it.setIcon(0, DIR_ICON)
+                it.setData(0, Qt.ItemDataRole.UserRole, (path + "/" + e["name"]).strip("/"))
+                it.addChild(QTreeWidgetItem(["…"]))
+                parent.addChild(it)
+
+        def expand(self, it):
+            if it.childCount() == 1 and it.child(0).text(0) == "…":
+                it.takeChild(0)
+                self.fill(it, it.data(0, Qt.ItemDataRole.UserRole))
+
+        @property
+        def parent_path(self):
+            it = self.tree.currentItem()
+            d = it.data(0, Qt.ItemDataRole.UserRole) if it else ""
+            return d if isinstance(d, str) else ""
+
+        @property
+        def drive(self):
+            return (self.parent_path + "/" + self.name.text().strip()).strip("/")
+
+        def clash(self):
+            """The name is already used in the chosen Drive folder."""
+            p = self.parent_path
+            if p not in self.taken:
+                try:
+                    self.taken[p] = {e["name"] for e in list_drive(p)}
+                except Exception:       # noqa: BLE001
+                    self.taken[p] = set()
+            return self.name.text().strip() in self.taken[p]
+
+        def show_where(self):
+            n = self.name.text().strip()
+            bad = not n or "/" in n or n in (".", "..")
+            self.add.setEnabled(not bad)
+            if bad:
+                self.where.setText("Give it a name (without /).")
+                return
+            self.where.setText("On Drive: My Drive/" + self.drive + "   ⇄   " + tilde(self.local))
+
     # ---------- settings
     class SettingsDialog(QDialog):
         def __init__(self, parent, cfg):
@@ -955,6 +1103,9 @@ def main():
             self.addb = QPushButton("Add from Google Drive…")
             self.addb.setObjectName("main")
             self.addb.clicked.connect(self.add)
+            self.upb = QPushButton("Add from This Computer…")       # 1.3.0
+            self.upb.setToolTip("Send a folder on this computer up to Google Drive, and keep the two in sync")
+            self.upb.clicked.connect(self.add_here)
             self.syncb = QPushButton("Sync Now")
             self.syncb.clicked.connect(lambda: self.sync_all(force=True))
             self.pauseb = QPushButton()
@@ -962,6 +1113,7 @@ def main():
             self.wholeb = QPushButton("Whole Drive…")
             self.wholeb.clicked.connect(self.whole)
             bot.addWidget(self.addb)
+            bot.addWidget(self.upb)
             bot.addWidget(self.syncb)
             bot.addStretch(1)
             bot.addWidget(self.pauseb)
@@ -1014,7 +1166,8 @@ def main():
                 self.rows.addWidget(self.signin_row())
             elif not items:
                 e = QLabel("Nothing synced yet.\n\nPress “Add from Google Drive…” and tick the folders or files "
-                           "to keep the same here and on Drive.")
+                           "to keep the same here and on Drive, or “Add from This Computer…” to put a folder that's "
+                           "here on Drive.")
                 e.setWordWrap(True)
                 e.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 e.setStyleSheet("color: %s; padding: 40px 20px;" % C["dim"])
@@ -1022,6 +1175,7 @@ def main():
             for k, it in enumerate(items):
                 self.rows.addWidget(self.row(it, k))
             self.addb.setEnabled(signed_in())
+            self.upb.setEnabled(signed_in())
             self.wholeb.setEnabled(signed_in() and not any(i["kind"] == "whole" for i in items))
             self.syncb.setEnabled(signed_in() and bool(items))
             paused = bool(self.cfg.get("paused"))
@@ -1300,6 +1454,45 @@ def main():
             self.watch()
             self.syncer.enqueue(added)
 
+        def add_here(self, local=None):
+            """1.3.0: a folder on this computer, sent up to Drive and kept in sync both ways."""
+            if not signed_in():
+                self.sign_in()
+                return
+            local = local or QFileDialog.getExistingDirectory(self, "Choose a Folder to Put on Google Drive", HOME)
+            if not local:
+                return
+            local = os.path.abspath(local)
+            why = place_problem(self.cfg, local)
+            if why:
+                QMessageBox.information(self, "Add from This Computer", why)
+                return
+            dlg = UpDialog(self, self.cfg, local)
+            while True:
+                if dlg.exec() != QDialog.DialogCode.Accepted:
+                    return
+                drive = dlg.drive
+                if any(i["drive"] == drive and i["kind"] != "whole" for i in self.cfg["items"]):
+                    QMessageBox.information(self, "Add from This Computer",
+                                            "My Drive/%s is already synced. Choose another name or place." % drive)
+                    continue
+                if dlg.clash():
+                    a = QMessageBox.question(
+                        self, "Already on Drive",
+                        "There's already something called “%s” in that Drive folder.\n\nSync this folder with it? "
+                        "Both are kept: anything in only one goes to the other, and where a file is in both, the "
+                        "newer wins (the older is kept as a copy).\n\nChoose No to give it another name." % dlg.name.text().strip())
+                    if a != QMessageBox.StandardButton.Yes:
+                        continue
+                break
+            it = new_item("folder", drive, local)
+            it["from_here"] = True
+            self.cfg["items"].append(it)
+            save_config(self.cfg)
+            self.refresh()
+            self.watch()
+            self.syncer.enqueue([it])
+
         def whole(self):
             if not self.cfg.get("home_set"):
                 wd = WhereDialog(self, self.cfg["home"])
@@ -1474,7 +1667,15 @@ def main():
                 d.reject()
                 wd = WhereDialog(w, w.cfg["home"])
                 wd.show()
-                QTimer.singleShot(400, lambda: (wd.grab().save(os.path.join(shots, "where.png")), wd.reject(), w.quit()))
+                QTimer.singleShot(400, lambda: (wd.grab().save(os.path.join(shots, "where.png")), wd.reject(), up()))
+
+            def up():                       # 1.3.0: Add from This Computer
+                ud = UpDialog(w, w.cfg, os.environ.get("ROSS_SYNC_TEST_UP") or os.path.join(HOME, "Documents"))
+                ud.show()
+                top = ud.tree.topLevelItem(0)
+                if top and top.childCount():
+                    ud.tree.setCurrentItem(top.child(0))
+                QTimer.singleShot(400, lambda: (ud.grab().save(os.path.join(shots, "up.png")), ud.reject(), w.quit()))
             QTimer.singleShot(500, where)
         QTimer.singleShot(int(os.environ.get("ROSS_SYNC_TEST_WAIT", "6000")), shoot)
     return app.exec()

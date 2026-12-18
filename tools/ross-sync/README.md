@@ -17,6 +17,17 @@ repository (`.github/workflows/ross-sync.yml`), amd64 and arm64.
 - `build-deb.sh ARCH RCLONE OUT` the package
 - `test_engine.py` the syncing, tested with a folder standing in for Drive
 
+## Add from This Computer (1.3.0)
+
+**Add from This Computer…** puts a folder that's on this computer (anywhere: `~/Documents/Novel`, say) on Google Drive
+and keeps the two in sync both ways, newer over older. Choose the folder, then where it goes on Drive (My Drive, or a
+folder in it) and what it's called there (its own name, to begin with). The folder stays where it is here. If
+something of that name is already in that Drive folder, Ross Sync asks first: syncing with it puts the two together
+(anything in only one goes to the other; where a file is in both, the newer wins and the older is kept as a copy).
+
+A folder inside the Ross Sync home folder (`~/Google Drive`) is already laid out as on Drive, so it's added with
+**Add from Google Drive** instead; a folder already synced (or holding one that is) isn't added twice.
+
 ## Pausing one folder (1.2.0)
 
 Each folder (or file) in the list has its own **Pause**: it stops syncing just that one, and the others go on. Its

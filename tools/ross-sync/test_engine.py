@@ -111,4 +111,30 @@ check(not ok and len(os.listdir(D + "/Big")) == 10, "most of a folder deleted he
 bi["force_once"] = True
 ok, msg, _ = R.run_item(cfg, bi, R.log_path(bi))
 check(ok and len(os.listdir(D + "/Big")) == 2, "…and Sync Anyway does it " + msg)
+# 1.3.0: a folder on this computer, sent up to Drive (the Drive folder isn't there yet)
+mine = T + "/Documents/Village Above the Wind"
+put(mine + "/draft.docx", "draft here", 300)
+put(mine + "/research/kanvi.txt", "research", 300)
+check(R.place_problem(cfg, mine) == "", "a folder outside the home folder can go up")
+check("already keeps" in R.place_problem(cfg, k["local"] + "/notes"), "a folder inside the home folder is sent to Add from Google Drive")
+check("whole home" in R.place_problem(cfg, T), "the whole home folder is refused")
+up = R.new_item("folder", "Writing/Novels/Village Above the Wind", mine); up["from_here"] = True
+cfg["items"].append(up)
+ok, msg, _ = R.run_item(cfg, up, R.log_path(up))
+check(ok and read(D + "/Writing/Novels/Village Above the Wind/draft.docx") == "draft here"
+      and read(D + "/Writing/Novels/Village Above the Wind/research/kanvi.txt") == "research", "from here: went up, sub-folders too " + msg)
+check(read(mine + "/draft.docx") == "draft here", "from here: stays where it is on this computer")
+check("already synced" in R.place_problem(cfg, mine + "/research"), "a folder inside one already synced is refused")
+put(D + "/Writing/Novels/Village Above the Wind/from-tablet.txt", "tablet")
+put(mine + "/draft.docx", "draft, revised here")
+ok, msg, _ = R.run_item(cfg, up, R.log_path(up))
+check(ok and read(mine + "/from-tablet.txt") == "tablet" and read(D + "/Writing/Novels/Village Above the Wind/draft.docx") == "draft, revised here",
+      "from here: then synced both ways " + msg)
+# sent up beside a Drive folder of the same name: both kept, newer over older
+put(D + "/Letters/old.txt", "on Drive", 600)
+put(T + "/Letters/new.txt", "here", 300)
+le = R.new_item("folder", "Letters", T + "/Letters"); le["from_here"] = True
+cfg["items"].append(le)
+ok, msg, _ = R.run_item(cfg, le, R.log_path(le))
+check(ok and read(T + "/Letters/old.txt") == "on Drive" and read(D + "/Letters/new.txt") == "here", "same name on Drive: the two put together " + msg)
 print("\n%d failures" % len(fails)); shutil.rmtree(T, ignore_errors=True); sys.exit(1 if fails else 0)
