@@ -1,6 +1,7 @@
-# Ross's Easystroke (tools/easystroke): Ubuntu 26.04's own easystroke package with easystroke-fix built in, for
-# AMD64 and ARM64. Each is installed in a clean Ubuntu 26.04 system and Easystroke started (on a virtual screen),
-# the stock package first to show it stops, then this one, before both are published as the release "easystroke".
+# Easystroke (Thomas Jaeger's X11 mouse, pen and touch gestures, ISC licence), the source in tools/easystroke with
+# the changes it needs to build today, packaged for Debian 13 and Ubuntu 26.04 (the Linux inside RossDesk), ARM64 and
+# AMD64. Each package is built on its own system, then installed on a clean one and started on a virtual X screen
+# before it is published, as the release "easystroke" of this repository.
 
 name: Easystroke packages
 
@@ -18,70 +19,104 @@ permissions:
 jobs:
   deb:
     strategy:
+      fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
+        system: ['debian:13', 'ubuntu:26.04']
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
-    container: ubuntu:26.04
+    container: ${{ matrix.system }}
     steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential pkg-config dpkg-dev gettext intltool help2man ca-certificates git \
+            libgtkmm-3.0-dev libdbus-glib-1-dev libboost-serialization-dev \
+            libx11-dev libxext-dev libxi-dev libxfixes-dev libxtst-dev
+
       - uses: actions/checkout@v4
-      - name: Tools, and Ubuntu's easystroke
+
+      - name: Build the package
+        shell: bash
         run: |
-          apt-get update -q
-          DEBIAN_FRONTEND=noninteractive apt-get install -yq gcc libc6-dev dpkg-dev xvfb xauth procps
-          mkdir -p stock && cd stock && apt-get download easystroke && ls -l
-          dpkg-deb -I easystroke_*.deb
-      - name: Build
+          set -o pipefail
+          if ! tools/easystroke/build-deb.sh 2>&1 | tee build.log; then
+            # the compiler's errors as annotations, readable on the run's page
+            grep -E "error|Error" build.log | head -20 | sed 's/^/::error::/'
+            exit 1
+          fi
+
+      - name: Check the package
         run: |
-          gcc -shared -fPIC -O2 -Wall -Werror -o easystroke-fix.so tools/easystroke/easystroke-fix.c -ldl
-          sh tools/easystroke/repack.sh stock/easystroke_*.deb easystroke-fix.so out
-          ls -l out; dpkg-deb -I out/*.deb; dpkg-deb -c out/*.deb | grep -v '/$'
-      - name: Ubuntu's easystroke on its own (expected to stop at its first icon)
-        run: |
-          DEBIAN_FRONTEND=noninteractive apt-get install -yq ./stock/easystroke_*.deb breeze-icon-theme
-          mkdir -p ~/.config/gtk-3.0; printf '[Settings]\ngtk-icon-theme-name=breeze-dark\n' > ~/.config/gtk-3.0/settings.ini
-          set +e
-          timeout 15 xvfb-run -a sh -c 'easystroke & sleep 6; easystroke & sleep 6' > stock.log 2>&1
-          echo "exit $?"; tail -c 1500 stock.log
-          grep -c "Bail out\|Aborted\|No child processes" stock.log || true
-      - name: Ross's Easystroke (it must keep running)
-        run: |
-          DEBIAN_FRONTEND=noninteractive apt-get install -yq ./out/easystroke_*.deb
-          dpkg -s easystroke | grep -E '^(Version|Maintainer):'
-          rm -rf ~/.easystroke
-          xvfb-run -a sh -c '
-            easystroke > ross.log 2>&1 & sleep 6
-            easystroke >> ross.log 2>&1 & sleep 6
-            pgrep -x easystroke.bin > /dev/null || pgrep -f /usr/lib/easystroke/easystroke.bin > /dev/null; echo "running: $?"
-            pgrep -fa easystroke
-            pid=$(pgrep -f /usr/lib/easystroke/easystroke.bin | head -1)
-            tr "\0" "\n" < /proc/$pid/environ | grep LD_PRELOAD || echo "LD_PRELOAD: gone, as meant"
-            pgrep -f /usr/lib/easystroke/easystroke.bin > /dev/null' ; r=$?
-          tail -c 1500 ross.log
-          if grep -q "Bail out\|No child processes" ross.log; then echo "still stops"; exit 1; fi
-          [ $r = 0 ] || { echo "not running"; exit 1; }
+          f=$(ls tools/easystroke/output/*.deb)
+          dpkg-deb --info "$f" | sed -n '/Package:/,/Homepage:/p'
+          ! dpkg-deb -f "$f" Depends | grep -q boost
+          mkdir -p built && cp "$f" built/
+
       - uses: actions/upload-artifact@v4
         with:
-          name: easystroke-${{ matrix.arch }}
-          path: out/*.deb
+          name: easystroke-${{ strategy.job-index }}
+          path: built/*.deb
+          if-no-files-found: error
+
+  test:
+    needs: deb
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ['debian:13', 'ubuntu:26.04']
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    # Not privileged, on purpose: Ubuntu 26.04 loads icons through glycin, whose decoders are child processes, and
+    # Easystroke used to ignore SIGCHLD, so glycin failed ("No child processes") and GTK aborted - here and in RossDesk
+    container: ${{ matrix.system }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Install on a clean system and start it on a virtual X screen
+        shell: bash
+        run: |
+          # whatever goes wrong shows as annotations on the run's page
+          exec > >(tee test.log) 2>&1
+          trap 'tail -9 test.log | sed "s/^/::error::/"' ERR
+          set -eE
+          . /etc/os-release
+          case $ID in debian) system="debian${VERSION_ID}" ;; ubuntu) system="ubuntu${VERSION_ID}" ;; esac
+          arch=$(dpkg --print-architecture)
+          f=$(ls built/*/easystroke_*-2${system}_${arch}.deb)
+          echo "testing $f"
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "./$f" xvfb xauth dbus > apt.log
+          echo "installed"
+          easystroke --help > help.txt
+          head -3 help.txt
+          export HOME=$(mktemp -d)
+          set +eE
+          xvfb-run -a dbus-run-session -- timeout 8 easystroke show
+          rc=$?
+          set -eE
+          echo "easystroke ran until stopped: $rc (124 means still running after 8 s)"
+          [ "$rc" = 124 ]
 
   publish:
-    needs: deb
+    needs: test
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: debs
-          merge-multiple: true
-      - name: Release "easystroke"
+          path: built
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          ls -l debs
-          gh release view easystroke -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
-            gh release create easystroke -R "$GITHUB_REPOSITORY" --title "Easystroke (with the fix built in)" \
-              --notes "Ubuntu 26.04's Easystroke with easystroke-fix built in: one package, nothing else to install."
-          gh release upload easystroke debs/*.deb -R "$GITHUB_REPOSITORY" --clobber
+          set -e
+          cp built/*/*.deb .
+          sha256sum *.deb > SHA256SUMS
+          cat SHA256SUMS
+          tag=easystroke
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
+            --title "Easystroke 0.6.0 for Debian 13 and Ubuntu 26.04 (X11)" \
+            --notes "Easystroke 0.6.0 (github.com/thjaeger/easystroke, ISC licence), changed to build on current systems (tools/easystroke). X11 desktops only. Install with: sudo apt install ./easystroke_0.6.0-2debian13_amd64.deb (or the package for your system)."
