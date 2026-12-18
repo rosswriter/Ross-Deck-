@@ -17,6 +17,19 @@ repository (`.github/workflows/ross-sync.yml`), amd64 and arm64.
 - `build-deb.sh ARCH RCLONE OUT` the package
 - `test_engine.py` the syncing, tested with a folder standing in for Drive
 
+## Drop files and folders on Ross Sync (1.4.0)
+
+Drag files or folders (from the file manager or the desktop) and drop them on the Ross Sync window: they go up to
+Google Drive. Ross Sync asks where on Drive they go (My Drive, or a folder in it) and whether to **keep them in sync
+both ways** (ticked to begin with) or just put a copy there, once (untick it). Single files can be kept in sync too.
+
+**Already on Drive?** If something of the same name is already in that Drive folder, Ross Sync says so and shows,
+file by file, what's different: *only here*, *newer here*, *newer on Drive*, *the same*, and *only on Drive* (left as it
+is). Tick the ones to upload (the new and newer ones here are ticked to begin with; Tick All, Tick None and Only New
+and Newer Here help) and press **Upload Ticked**: just those go up, each replacing the one on Drive (Drive keeps the
+old one in the file's versions). **Sync Both Ways Instead** puts the two together and keeps them in sync; **Back**
+lets you choose another name or place.
+
 ## Add from This Computer (1.3.0)
 
 **Add from This Computer…** puts a folder that's on this computer (anywhere: `~/Documents/Novel`, say) on Google Drive

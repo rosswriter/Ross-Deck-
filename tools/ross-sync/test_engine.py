@@ -137,4 +137,41 @@ le = R.new_item("folder", "Letters", T + "/Letters"); le["from_here"] = True
 cfg["items"].append(le)
 ok, msg, _ = R.run_item(cfg, le, R.log_path(le))
 check(ok and read(T + "/Letters/old.txt") == "on Drive" and read(D + "/Letters/new.txt") == "here", "same name on Drive: the two put together " + msg)
+# 1.4.0: a single file sent up and kept in sync; copies put on Drive once
+put(T + "/Desktop/letter.docx", "letter v1", 300)
+check(R.place_problem(cfg, T + "/Desktop/letter.docx") == "", "a file outside the home folder can go up")
+check("already synced" in R.place_problem(cfg, mine + "/draft.docx"), "a file inside a synced folder is refused")
+fi = R.new_item("file", "Letters 2026/letter.docx", T + "/Desktop/letter.docx"); fi["from_here"] = True
+cfg["items"].append(fi)
+ok, msg, _ = R.run_item(cfg, fi, R.log_path(fi))
+check(ok and read(D + "/Letters 2026/letter.docx") == "letter v1", "file from here: went up, its Drive folder made " + msg)
+put(T + "/Desktop/other.txt", "not this one", 300)
+put(T + "/Desktop/letter.docx", "letter v2")
+ok, msg, _ = R.run_item(cfg, fi, R.log_path(fi))
+check(ok and read(D + "/Letters 2026/letter.docx") == "letter v2" and read(D + "/Letters 2026/other.txt") is None,
+      "file from here: then synced, and only that file " + msg)
+import subprocess as sp
+put(T + "/Pictures/a.jpg", "jpg", 300); os.makedirs(T + "/Pictures/empty", exist_ok=True)
+R.drive_mkdir("Photos")
+check(sp.run(R.upload_cmd(T + "/Pictures", "Photos/Pictures")).returncode == 0 and read(D + "/Photos/Pictures/a.jpg") == "jpg"
+      and os.path.isdir(D + "/Photos/Pictures/empty"), "a copy of a folder put on Drive once")
+check(sp.run(R.upload_cmd(T + "/Desktop/other.txt", "other.txt")).returncode == 0 and read(D + "/other.txt") == "not this one",
+      "a copy of a file put on Drive once")
+# 1.4.0: already on Drive: what's different, and just the ticked ones uploaded
+now = time.time()
+put(D + "/Essays/same.txt", "same", 600); put(T + "/Essays/same.txt", "same"); os.utime(T + "/Essays/same.txt", (now - 600, now - 600))
+put(D + "/Essays/mine-newer.txt", "old on drive", 900); put(T + "/Essays/mine-newer.txt", "newer here", 100)
+put(D + "/Essays/drive-newer.txt", "newer on drive", 100); put(T + "/Essays/drive-newer.txt", "old here", 900)
+put(T + "/Essays/sub/only-here.txt", "only here", 300)
+put(D + "/Essays/only-drive.txt", "only on drive", 300)
+st = {e["path"]: e["state"] for e in R.compare(T + "/Essays", "Essays")}
+check(st == {"same.txt": "same", "mine-newer.txt": "here newer", "drive-newer.txt": "drive newer",
+             "sub/only-here.txt": "new", "only-drive.txt": "only on drive"}, "compared with Drive: %s" % st)
+check(sp.run(R.upload_cmd(T + "/Essays", "Essays", ["mine-newer.txt", "sub/only-here.txt"])).returncode == 0,
+      "just the ticked ones: uploaded")
+check(read(D + "/Essays/mine-newer.txt") == "newer here" and read(D + "/Essays/sub/only-here.txt") == "only here"
+      and read(D + "/Essays/drive-newer.txt") == "newer on drive" and read(D + "/Essays/only-drive.txt") == "only on drive",
+      "…and nothing else changed on Drive")
+check({e["path"]: e["state"] for e in R.compare(T + "/Desktop/other.txt", "other.txt")} == {"other.txt": "same"},
+      "a single file compared with the one on Drive")
 print("\n%d failures" % len(fails)); shutil.rmtree(T, ignore_errors=True); sys.exit(1 if fails else 0)

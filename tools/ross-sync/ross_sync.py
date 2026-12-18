@@ -20,7 +20,7 @@ import time
 import uuid
 
 APP = "Ross Sync"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 HOME = os.path.expanduser("~")
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ross-sync")
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "ross-sync")
@@ -302,10 +302,26 @@ def drive_mkdir(drive_path):
 
 
 def place_problem(cfg, local):
-    """Why a folder on this computer can't be sent up to Drive as a new item, or "" (1.3.0)."""
+    """Why a folder (1.4.0: or file) on this computer can't be sent up to Drive as a new item, or "" (1.3.0)."""
     a = os.path.abspath(local)
+    what = "file" if os.path.isfile(a) else "folder"
+    if not os.path.exists(a):
+        return "“%s” isn't there any more." % os.path.basename(a)
+    if os.path.isfile(a):
+        home = os.path.abspath(cfg["home"])
+        if a.startswith(home + os.sep):
+            return ("“%s” is inside %s, which Ross Sync keeps as on Drive: it goes up with its folder, or add it "
+                    "with Add from Google Drive." % (os.path.basename(a), tilde_path(home)))
+        for i in cfg["items"]:
+            b = os.path.abspath(i["local"])
+            if a == b or (i["kind"] != "file" and a.startswith(b + os.sep)):
+                return "“%s” is already synced%s." % (os.path.basename(a), "" if a == b else ", as part of “%s”" % i["name"])
+        if any(i["kind"] == "whole" for i in cfg["items"]):
+            return ("Your whole Google Drive is already synced, into %s: put the file in there, and it goes up with "
+                    "the rest." % tilde_path(home))
+        return ""
     if not os.path.isdir(a):
-        return "That folder isn't there any more."
+        return "That %s isn't there any more." % what
     if a in (os.path.abspath(HOME), os.sep):
         return "That's your whole home folder: choose the folder you want on Drive instead."
     home = os.path.abspath(cfg["home"])
@@ -326,6 +342,74 @@ def place_problem(cfg, local):
     return ""
 
 
+def upload_cmd(local, drive, only=None):
+    """1.4.0: a copy of a file or folder put on Drive once, not kept in sync (nothing on Drive is deleted).
+    only: just these files of the folder (paths inside it), the ones ticked when it was already on Drive."""
+    if os.path.isfile(local):
+        return base_cmd() + ["copyto", local, rpath(drive), "-v", "--stats", "0"]
+    cmd = base_cmd() + ["copy", local, rpath(drive), "-v", "--stats", "0"]
+    if only is None:
+        return cmd + ["--create-empty-src-dirs"]
+    os.makedirs(STATE_DIR, exist_ok=True)
+    lst = os.path.join(STATE_DIR, "upload-%s.txt" % uuid.uuid4().hex[:8])
+    with open(lst, "w", encoding="utf-8") as f:
+        f.write("".join(p + "\n" for p in only))
+    return cmd + ["--files-from-raw", lst, "--no-traverse"]
+
+
+def compare(local, drive):
+    """1.4.0: what's here against what's already on Drive in that place: [{path, state, here, there, size}], state
+    "new" (only here), "here newer", "drive newer", "same" (same size, within 2 seconds), or "only on drive".
+    here and there are times (seconds); a file dropped on its own is compared with the one file on Drive."""
+    def stamp(t):
+        if not t:
+            return 0
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(re.sub(r"(\.\d{6})\d*", r"\1", t.replace("Z", "+00:00"))).timestamp()
+        except ValueError:
+            return 0
+    there = {}
+    if os.path.isfile(local):
+        name = os.path.basename(drive)
+        try:
+            for e in list_drive(os.path.dirname(drive)):
+                if not e["dir"] and e["name"] == name:
+                    there[name] = (stamp(e["time"]), e["size"])
+        except RuntimeError:
+            pass
+        here = {name: (os.path.getmtime(local), os.path.getsize(local))}
+    else:
+        out = subprocess.run(base_cmd() + ["lsjson", "-R", "--files-only", "--drive-skip-gdocs", "--no-mimetype",
+                                           rpath(drive)], capture_output=True, text=True, timeout=900)
+        if out.returncode == 0:
+            for e in json.loads(out.stdout or "[]"):
+                there[e.get("Path", "")] = (stamp(e.get("ModTime", "")), e.get("Size", 0))
+        here = {}
+        for root, dirs, files in os.walk(local):
+            dirs.sort()
+            for fn in files:
+                full = os.path.join(root, fn)
+                try:
+                    here[os.path.relpath(full, local)] = (os.path.getmtime(full), os.path.getsize(full))
+                except OSError:
+                    pass
+    got = []
+    for p, (t, n) in here.items():
+        if p not in there:
+            state = "new"
+        else:
+            dt, dn = there[p]
+            state = "same" if dn == n and abs(dt - t) <= 2 else "here newer" if t > dt else "drive newer"
+        got.append({"path": p, "state": state, "here": t, "there": there.get(p, (0, 0))[0], "size": n})
+    for p, (dt, dn) in there.items():
+        if p not in here:
+            got.append({"path": p, "state": "only on drive", "here": 0, "there": dt, "size": dn})
+    order = {"new": 0, "here newer": 1, "drive newer": 2, "same": 3, "only on drive": 4}
+    got.sort(key=lambda e: (order[e["state"]], e["path"].lower()))
+    return got
+
+
 def tilde_path(p):
     return "~" + p[len(HOME):] if p == HOME or p.startswith(HOME + os.sep) else p
 
@@ -335,9 +419,9 @@ def run_item(cfg, item, log=None):
     if covered_by_whole(cfg, item):
         return True, "Synced with the whole Drive", 0
     if item.get("from_here") and not item.get("first_done"):
-        # 1.3.0: a folder sent up from this computer: its place on Drive is made first
+        # 1.3.0: a folder sent up from this computer: its place on Drive is made first (1.4.0: a file's folder)
         try:
-            drive_mkdir(item["drive"])
+            drive_mkdir(item["drive"] if item["kind"] != "file" else os.path.dirname(item["drive"]))
         except Exception as e:      # noqa: BLE001
             return False, str(e), 0
     cmd, local = sync_cmd(cfg, item, resync=not item.get("first_done"))
@@ -906,24 +990,32 @@ def main():
             return None if p == os.path.abspath(self.cfg["home"]) else p
 
     # ---------- 1.3.0: Add from This Computer (a folder here, sent up to Drive and kept in sync both ways)
+    # 1.4.0: files too, several at once (dropped on the window), and the choice of just putting a copy on Drive
     class UpDialog(QDialog):
-        def __init__(self, parent, cfg, local):
+        def __init__(self, parent, cfg, locals_):
             super().__init__(parent)
             self.cfg = cfg
-            self.local = local
-            self.setWindowTitle("Add from This Computer")
-            self.resize(560, 560)
+            self.locals = list(locals_)
+            self.setWindowTitle("Put on Google Drive")
+            self.resize(560, 580)
             lay = QVBoxLayout(self)
-            t = QLabel("<b>%s</b> will go up to Google Drive and be kept in sync both ways, newer over older. "
-                       "It stays where it is on this computer." % tilde(local).replace("&", "&amp;").replace("<", "&lt;"))
+            esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;")
+            if len(self.locals) == 1:
+                t = QLabel("<b>%s</b> will go up to Google Drive. It stays where it is on this computer."
+                           % esc(tilde(self.locals[0])))
+            else:
+                t = QLabel("These %d will go up to Google Drive, each under its own name. They stay where they are "
+                           "on this computer:<br><b>%s</b>" % (len(self.locals), esc(", ".join(
+                               os.path.basename(x) for x in self.locals[:8]) + (" …" if len(self.locals) > 8 else ""))))
             t.setWordWrap(True)
             lay.addWidget(t)
-            nr = QHBoxLayout()
-            nr.addWidget(QLabel("Call it on Drive"))
-            self.name = QLineEdit(os.path.basename(local.rstrip("/")))
+            self.name = QLineEdit(os.path.basename(self.locals[0].rstrip("/")))
             self.name.textChanged.connect(self.show_where)
-            nr.addWidget(self.name, 1)
-            lay.addLayout(nr)
+            if len(self.locals) == 1:
+                nr = QHBoxLayout()
+                nr.addWidget(QLabel("Call it on Drive"))
+                nr.addWidget(self.name, 1)
+                lay.addLayout(nr)
             lay.addWidget(QLabel("Put it on Drive in (choose a folder, or leave it in My Drive):"))
             self.taken = {}             # Drive folder -> names already in it
             self.tree = QTreeWidget()
@@ -937,15 +1029,21 @@ def main():
             top.setData(0, Qt.ItemDataRole.UserRole, "")
             self.tree.addTopLevelItem(top)
             lay.addWidget(self.tree, 1)
+            self.keep = QCheckBox("Keep in sync both ways (newer over older)")
+            self.keep.setChecked(True)
+            self.keep.setToolTip("Untick to just put a copy on Drive, once: later changes here don't go up")
+            self.keep.toggled.connect(lambda *_: self.show_where())
+            lay.addWidget(self.keep)
             self.where = QLabel()
             self.where.setWordWrap(True)
             self.where.setStyleSheet("color: %s; font-size: 12px;" % C["dim"])
+            self.where.setMinimumHeight(self.where.fontMetrics().lineSpacing() * 3)
             lay.addWidget(self.where)
             bot = QHBoxLayout()
             bot.addStretch(1)
             cancel = QPushButton("Cancel")
             cancel.clicked.connect(self.reject)
-            self.add = QPushButton("Add")
+            self.add = QPushButton("Put on Drive")
             self.add.setObjectName("main")
             self.add.clicked.connect(self.accept)
             bot.addWidget(cancel)
@@ -985,28 +1083,149 @@ def main():
             d = it.data(0, Qt.ItemDataRole.UserRole) if it else ""
             return d if isinstance(d, str) else ""
 
+        def names(self):
+            """(this computer's path, its name on Drive) for each."""
+            if len(self.locals) == 1:
+                return [(self.locals[0], self.name.text().strip())]
+            return [(x, os.path.basename(x.rstrip("/"))) for x in self.locals]
+
+        def drive_of(self, name):
+            return (self.parent_path + "/" + name).strip("/")
+
         @property
         def drive(self):
-            return (self.parent_path + "/" + self.name.text().strip()).strip("/")
+            return self.drive_of(self.names()[0][1])
 
-        def clash(self):
-            """The name is already used in the chosen Drive folder."""
+        def clashes(self):
+            """The names already used in the chosen Drive folder."""
             p = self.parent_path
             if p not in self.taken:
                 try:
                     self.taken[p] = {e["name"] for e in list_drive(p)}
                 except Exception:       # noqa: BLE001
                     self.taken[p] = set()
-            return self.name.text().strip() in self.taken[p]
+            return [n for _, n in self.names() if n in self.taken[p]]
 
         def show_where(self):
             n = self.name.text().strip()
-            bad = not n or "/" in n or n in (".", "..")
+            bad = len(self.locals) == 1 and (not n or "/" in n or n in (".", ".."))
             self.add.setEnabled(not bad)
             if bad:
                 self.where.setText("Give it a name (without /).")
                 return
-            self.where.setText("On Drive: My Drive/" + self.drive + "   ⇄   " + tilde(self.local))
+            arrow = "   ⇄   " if self.keep.isChecked() else "   ←   "
+            if len(self.locals) == 1:
+                self.where.setText("On Drive: My Drive/" + self.drive + arrow + tilde(self.locals[0]))
+            else:
+                self.where.setText("On Drive: in My Drive/" + (self.parent_path or "").strip("/") + arrow + "these %d"
+                                   % len(self.locals))
+            if not self.keep.isChecked():
+                self.where.setText(self.where.text() + "\nA copy, once: later changes here don't go up.")
+
+    # ---------- 1.4.0: already on Drive: what's different, and which to upload
+    class ChooseDialog(QDialog):
+        STATES = {"new": ("Only here", True), "here newer": ("Newer here", True), "drive newer": ("Newer on Drive", False),
+                  "same": ("The same", False), "only on drive": ("Only on Drive (left as it is)", None)}
+
+        def __init__(self, parent, name, drive, rows, can_sync):
+            super().__init__(parent)
+            self.choice = "back"
+            self.setWindowTitle("Already on Google Drive")
+            self.resize(720, 560)
+            lay = QVBoxLayout(self)
+            counts = {}
+            for r in rows:
+                counts[r["state"]] = counts.get(r["state"], 0) + 1
+            parts = ["%d %s" % (counts[k], self.STATES[k][0].split(" (")[0].lower().replace("drive", "Drive"))
+                     for k in self.STATES if counts.get(k)]
+            esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;")
+            where = os.path.dirname(drive).strip("/")
+            t = QLabel("<b>%s</b> is already on Google Drive, in My Drive%s.<br>Files: %s.<br>Tick what to upload: a "
+                       "ticked file replaces the one on Drive (Drive keeps the old one in the file's versions)."
+                       % (esc(name), esc("/" + where if where else ""), esc(", ".join(parts) or "none")))
+            t.setWordWrap(True)
+            lay.addWidget(t)
+            self.tree = QTreeWidget()
+            self.tree.setHeaderLabels(["File", "Here", "On Drive", ""])
+            self.tree.setRootIsDecorated(False)
+            self.tree.setUniformRowHeights(True)
+            self.tree.itemChanged.connect(lambda *_: self.count())
+            finger(self.tree)
+            stamp = lambda x: time.strftime("%d %b %Y %H:%M", time.localtime(x)) if x else "—"
+            self.tree.blockSignals(True)
+            for r in rows:
+                label, tick = self.STATES[r["state"]]
+                it = QTreeWidgetItem([r["path"], stamp(r["here"]), stamp(r["there"]), label])
+                it.setData(0, Qt.ItemDataRole.UserRole, r["path"])
+                it.setIcon(0, FILE_ICON)
+                if tick is None:
+                    for c in range(4):
+                        it.setForeground(c, QBrush(QColor(C["dim"])))
+                else:
+                    it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    it.setCheckState(0, Qt.CheckState.Checked if tick else Qt.CheckState.Unchecked)
+                if r["state"] == "drive newer":
+                    it.setForeground(3, QBrush(QColor(C["warn"])))
+                self.tree.addTopLevelItem(it)
+            self.tree.blockSignals(False)
+            self.tree.setColumnWidth(0, 300)
+            self.tree.setColumnWidth(1, 130)
+            self.tree.setColumnWidth(2, 130)
+            lay.addWidget(self.tree, 1)
+            row = QHBoxLayout()
+            for txt, fn in (("Tick All", lambda: self.tick(lambda st: True)),
+                            ("Tick None", lambda: self.tick(lambda st: False)),
+                            ("Only New and Newer Here", lambda: self.tick(lambda st: st in ("Only here", "Newer here")))):
+                b = QPushButton(txt)
+                b.clicked.connect(fn)
+                row.addWidget(b)
+            row.addStretch(1)
+            self.n = QLabel()
+            self.n.setStyleSheet("color: %s;" % C["dim"])
+            row.addWidget(self.n)
+            lay.addLayout(row)
+            bot = QHBoxLayout()
+            back = QPushButton("Back")
+            back.setToolTip("Choose another name or place on Drive")
+            back.clicked.connect(self.reject)
+            bot.addWidget(back)
+            bot.addStretch(1)
+            if can_sync:
+                sy = QPushButton("Sync Both Ways Instead")
+                sy.setToolTip("Put the two together and keep them in sync: anything in only one goes to the other; "
+                              "where a file is in both, the newer wins and the older is kept as a copy")
+                sy.clicked.connect(lambda: self.done_with("sync"))
+                bot.addWidget(sy)
+            self.up = QPushButton("Upload Ticked")
+            self.up.setObjectName("main")
+            self.up.setToolTip("Upload just the ticked files, once (this isn't then kept in sync)")
+            self.up.clicked.connect(lambda: self.done_with("upload"))
+            bot.addWidget(self.up)
+            lay.addLayout(bot)
+            self.count()
+
+        def tick(self, want):
+            for k in range(self.tree.topLevelItemCount()):
+                it = self.tree.topLevelItem(k)
+                if it.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                    it.setCheckState(0, Qt.CheckState.Checked if want(it.text(3)) else Qt.CheckState.Unchecked)
+
+        def ticked(self):
+            out = []
+            for k in range(self.tree.topLevelItemCount()):
+                it = self.tree.topLevelItem(k)
+                if it.flags() & Qt.ItemFlag.ItemIsUserCheckable and it.checkState(0) == Qt.CheckState.Checked:
+                    out.append(it.data(0, Qt.ItemDataRole.UserRole))
+            return out
+
+        def count(self):
+            n = len(self.ticked())
+            self.n.setText("%d ticked to upload" % n if n else "Nothing ticked")
+            self.up.setEnabled(bool(n))
+
+        def done_with(self, what):
+            self.choice = what
+            self.accept()
 
     # ---------- settings
     class SettingsDialog(QDialog):
@@ -1068,6 +1287,7 @@ def main():
                     it["status"] = "ok" if it.get("first_done") else "new"
             self.setWindowTitle(APP)
             self.resize(660, 470)
+            self.setAcceptDrops(True)           # 1.4.0
             self.syncer = Syncer(self.cfg)
             self.syncer.changed.connect(self.refresh)
             lay = QVBoxLayout(self)
@@ -1104,7 +1324,8 @@ def main():
             self.addb.setObjectName("main")
             self.addb.clicked.connect(self.add)
             self.upb = QPushButton("Add from This Computer…")       # 1.3.0
-            self.upb.setToolTip("Send a folder on this computer up to Google Drive, and keep the two in sync")
+            self.upb.setToolTip("Send a folder on this computer up to Google Drive, and keep the two in sync "
+                                "(or drop files and folders on this window)")
             self.upb.clicked.connect(self.add_here)
             self.syncb = QPushButton("Sync Now")
             self.syncb.clicked.connect(lambda: self.sync_all(force=True))
@@ -1167,7 +1388,7 @@ def main():
             elif not items:
                 e = QLabel("Nothing synced yet.\n\nPress “Add from Google Drive…” and tick the folders or files "
                            "to keep the same here and on Drive, or “Add from This Computer…” to put a folder that's "
-                           "here on Drive.")
+                           "here on Drive. Or drop files and folders here.")
                 e.setWordWrap(True)
                 e.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 e.setStyleSheet("color: %s; padding: 40px 20px;" % C["dim"])
@@ -1195,6 +1416,9 @@ def main():
             else:
                 last = max([i.get("last_sync") or 0 for i in items] or [0])
                 txt, col, ic = "● All up to date · last synced " + ago(last), C["ok"], "ok"
+            up = getattr(self, "up_note", None)        # 1.4.0: copies being put on Drive, or just put
+            if up and (getattr(self, "up_proc", None) or time.time() - up[1] < 120):
+                txt = up[0] + ("  ·  " + txt if txt else "")
             self.status.setText(txt)
             self.status.setStyleSheet("color: %s;" % col)
             if self.tray:
@@ -1454,44 +1678,152 @@ def main():
             self.watch()
             self.syncer.enqueue(added)
 
-        def add_here(self, local=None):
-            """1.3.0: a folder on this computer, sent up to Drive and kept in sync both ways."""
+        def add_here(self, paths=None):
+            """1.3.0: a folder on this computer, sent up to Drive and kept in sync both ways. 1.4.0: files too,
+            several at once (dropped on the window), or just a copy put on Drive."""
             if not signed_in():
                 self.sign_in()
                 return
-            local = local or QFileDialog.getExistingDirectory(self, "Choose a Folder to Put on Google Drive", HOME)
-            if not local:
+            if not paths:
+                d = QFileDialog.getExistingDirectory(self, "Choose a Folder to Put on Google Drive", HOME)
+                paths = [d] if d else []
+            paths = [os.path.abspath(p) for p in paths if p]
+            if not paths:
                 return
-            local = os.path.abspath(local)
-            why = place_problem(self.cfg, local)
-            if why:
-                QMessageBox.information(self, "Add from This Computer", why)
+            bad = [(p, place_problem(self.cfg, p)) for p in paths if not os.path.exists(p)]
+            dlg = UpDialog(self, self.cfg, [p for p in paths if os.path.exists(p)])
+            if bad and not dlg.locals:
+                QMessageBox.information(self, "Put on Google Drive", bad[0][1])
                 return
-            dlg = UpDialog(self, self.cfg, local)
             while True:
                 if dlg.exec() != QDialog.DialogCode.Accepted:
                     return
-                drive = dlg.drive
-                if any(i["drive"] == drive and i["kind"] != "whole" for i in self.cfg["items"]):
-                    QMessageBox.information(self, "Add from This Computer",
-                                            "My Drive/%s is already synced. Choose another name or place." % drive)
-                    continue
-                if dlg.clash():
-                    a = QMessageBox.question(
-                        self, "Already on Drive",
-                        "There's already something called “%s” in that Drive folder.\n\nSync this folder with it? "
-                        "Both are kept: anything in only one goes to the other, and where a file is in both, the "
-                        "newer wins (the older is kept as a copy).\n\nChoose No to give it another name." % dlg.name.text().strip())
-                    if a != QMessageBox.StandardButton.Yes:
+                keep = dlg.keep.isChecked()
+                if keep:
+                    why = [(p, place_problem(self.cfg, p)) for p, _ in dlg.names()]
+                    why = [w for _, w in why if w]
+                    if why:
+                        QMessageBox.information(self, "Put on Google Drive",
+                                                "\n\n".join(why) + "\n\nOr untick “Keep in sync” to put just a "
+                                                "copy on Drive.")
                         continue
+                    synced = {i["drive"] for i in self.cfg["items"] if i["kind"] != "whole"}
+                    dup = [n for _, n in dlg.names() if dlg.drive_of(n) in synced]
+                    if dup:
+                        QMessageBox.information(self, "Put on Google Drive", "“%s” in that Drive folder is already "
+                                                "synced. Choose another name or place." % dup[0])
+                        continue
+                # 1.4.0: already on Drive: what's different, and which to upload (or, kept in sync, both ways)
+                cl = set(dlg.clashes())
+                plan, back = [], False
+                for p, n in dlg.names():
+                    if n not in cl:
+                        plan.append((p, n, "sync" if keep else "upload", None))
+                        continue
+                    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                    try:
+                        rows = compare(p, dlg.drive_of(n))
+                    finally:
+                        QApplication.restoreOverrideCursor()
+                    cd = ChooseDialog(self, n, dlg.drive_of(n), rows, keep)
+                    if cd.exec() != QDialog.DialogCode.Accepted:
+                        back = True
+                        break
+                    plan.append((p, n, cd.choice, cd.ticked() if cd.choice == "upload" else None))
+                if back:
+                    continue
                 break
-            it = new_item("folder", drive, local)
-            it["from_here"] = True
-            self.cfg["items"].append(it)
+            ups = [(p, dlg.drive_of(n), only) for p, n, what, only in plan if what == "upload"]
+            if ups:
+                self.upload_once(ups)
+            added = []
+            for p, n in [(p, n) for p, n, what, _ in plan if what == "sync"]:
+                it = new_item("file" if os.path.isfile(p) else "folder", dlg.drive_of(n), p)
+                it["from_here"] = True
+                self.cfg["items"].append(it)
+                added.append(it)
             save_config(self.cfg)
             self.refresh()
             self.watch()
-            self.syncer.enqueue([it])
+            self.syncer.enqueue(added)
+
+        def upload_once(self, pairs):
+            """1.4.0: copies put on Drive, one after another, in the background; said when done."""
+            self.uploads = getattr(self, "uploads", []) + list(pairs)
+            if getattr(self, "up_proc", None):
+                return
+            self.up_done, self.up_bad = getattr(self, "up_done", []), getattr(self, "up_bad", [])
+            self.next_upload()
+
+        def next_upload(self):
+            if not self.uploads:
+                self.up_proc = None
+                n, bad = self.up_done, self.up_bad
+                self.up_done, self.up_bad = [], []
+                msg = ("Put on Google Drive: " + ", ".join(n)) if not bad else (
+                    "Put on Google Drive: %s. Couldn't: %s" % (", ".join(n) or "nothing", "; ".join(bad[:3])))
+                import glob
+                for f in glob.glob(os.path.join(STATE_DIR, "upload-*.txt")):
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
+                self.up_note = (("✓ " if not bad else "⚠ ") + msg, time.time())
+                self.refresh()
+                if self.tray and not self.isVisible():
+                    self.tray.showMessage(APP, msg)
+                return
+            local, drive, only = self.uploads.pop(0)
+            if only is not None and os.path.isfile(local):
+                only = None             # a file on its own: ticked, so it goes
+            self.up_note = ("⟳ Putting “%s” on Google Drive…" % os.path.basename(local), time.time())
+            self.refresh()
+            try:
+                if os.path.isfile(local):
+                    drive_mkdir(os.path.dirname(drive))
+                cmd = upload_cmd(local, drive, only)
+            except Exception as e:      # noqa: BLE001
+                self.up_bad.append("“%s”: %s" % (os.path.basename(local), e))
+                QTimer.singleShot(0, self.next_upload)
+                return
+            pr = QProcess(self)
+            pr.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+            self.up_proc = pr
+
+            def done(code, _s, pr=pr, local=local, only=only):
+                text = bytes(pr.readAll()).decode("utf-8", "replace")
+                if code:
+                    self.up_bad.append("“%s”: %s" % (os.path.basename(local), last_error(text) or "failed (%d)" % code))
+                else:
+                    k = len(only) if only is not None else 0
+                    self.up_done.append("“%s”" % os.path.basename(local) + (" (%d file%s)" % (k, "" if k == 1 else "s") if k else ""))
+                pr.deleteLater()
+                self.next_upload()
+            pr.finished.connect(done)
+            pr.start(cmd[0], cmd[1:])
+
+        # --- 1.4.0: drop files or folders on the window to put them on Google Drive
+        def dragEnterEvent(self, e):
+            if e.mimeData().hasUrls() and any(u.isLocalFile() for u in e.mimeData().urls()) and signed_in():
+                e.acceptProposedAction()
+                self.listbox.setStyleSheet("QFrame#list { border: 2px dashed %s; }" % C["busy"])
+                self.status.setText("Drop to put it on Google Drive")
+
+        def dragMoveEvent(self, e):
+            if e.mimeData().hasUrls():
+                e.acceptProposedAction()
+
+        def dragLeaveEvent(self, e):
+            self.listbox.setStyleSheet("")
+            self.refresh()
+
+        def dropEvent(self, e):
+            self.listbox.setStyleSheet("")
+            paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+            e.acceptProposedAction()
+            self.refresh()
+            if paths:
+                QTimer.singleShot(0, lambda: self.add_here(paths))
 
         def whole(self):
             if not self.cfg.get("home_set"):
@@ -1670,12 +2002,45 @@ def main():
                 QTimer.singleShot(400, lambda: (wd.grab().save(os.path.join(shots, "where.png")), wd.reject(), up()))
 
             def up():                       # 1.3.0: Add from This Computer
-                ud = UpDialog(w, w.cfg, os.environ.get("ROSS_SYNC_TEST_UP") or os.path.join(HOME, "Documents"))
+                ud = UpDialog(w, w.cfg, (os.environ.get("ROSS_SYNC_TEST_UP") or os.path.join(HOME, "Documents")).split("|"))
                 ud.show()
                 top = ud.tree.topLevelItem(0)
                 if top and top.childCount():
                     ud.tree.setCurrentItem(top.child(0))
-                QTimer.singleShot(400, lambda: (ud.grab().save(os.path.join(shots, "up.png")), ud.reject(), w.quit()))
+                QTimer.singleShot(400, lambda: (ud.grab().save(os.path.join(shots, "up.png")), ud.reject(), drop()))
+
+            def drop():                     # 1.4.0: files dropped on the window; already on Drive: the choosing
+                paths = [x for x in os.environ.get("ROSS_SYNC_TEST_DROP", "").split("|") if x]
+                if not paths:
+                    return w.quit()
+                QtCore_ = QtCore
+
+                def visible(kind):
+                    return [x for x in app.topLevelWidgets() if isinstance(x, kind) and x.isVisible()]
+
+                def up_dialog():
+                    for d in visible(UpDialog):
+                        if os.environ.get("ROSS_SYNC_TEST_ONCE"):
+                            d.keep.setChecked(False)
+                        d.grab().save(os.path.join(shots, "drop.png"))
+                        QTimer.singleShot(300, choose)
+                        d.accept()
+
+                def choose():
+                    for d in visible(ChooseDialog):
+                        d.grab().save(os.path.join(shots, "choose.png"))
+                        d.done_with("upload")
+                    QTimer.singleShot(3000, lambda: (w.grab().save(os.path.join(shots, "dropped.png")), w.quit()))
+                md = QtCore_.QMimeData()
+                md.setUrls([QtCore_.QUrl.fromLocalFile(x) for x in paths])
+                pos = QPointF(200, 100)
+                act = Qt.DropAction.CopyAction
+                QApplication.sendEvent(w, QtGui.QDragEnterEvent(pos.toPoint(), act, md, Qt.MouseButton.NoButton,
+                                                                Qt.KeyboardModifier.NoModifier))
+                w.grab().save(os.path.join(shots, "dragging.png"))
+                QTimer.singleShot(200, up_dialog)
+                QApplication.sendEvent(w, QtGui.QDropEvent(pos, act, md, Qt.MouseButton.NoButton,
+                                                           Qt.KeyboardModifier.NoModifier))
             QTimer.singleShot(500, where)
         QTimer.singleShot(int(os.environ.get("ROSS_SYNC_TEST_WAIT", "6000")), shoot)
     return app.exec()
