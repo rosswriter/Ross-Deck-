@@ -28,7 +28,8 @@
 #include <boost/serialization/shared_ptr.hpp>
 #include <boost/serialization/export.hpp>
 
-const ButtonInfo default_button(Button2);
+// Right button by default (was the middle button), as Jacob uses it on every machine.
+const ButtonInfo default_button(Button3);
 
 PrefDB::PrefDB() :
 	TimeoutWatcher(5000),

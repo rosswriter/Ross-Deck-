@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ['debian:13', 'ubuntu:26.04']
+        system: ['debian:13', 'ubuntu:24.04', 'ubuntu:26.04']
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.system }}
@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ['debian:13', 'ubuntu:26.04']
+        system: ['debian:13', 'ubuntu:24.04', 'ubuntu:26.04']
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
     # Not privileged, on purpose: Ubuntu 26.04 loads icons through glycin, whose decoders are child processes, and
@@ -84,7 +84,7 @@ jobs:
           . /etc/os-release
           case $ID in debian) system="debian${VERSION_ID}" ;; ubuntu) system="ubuntu${VERSION_ID}" ;; esac
           arch=$(dpkg --print-architecture)
-          f=$(ls built/*/easystroke_*-2${system}_${arch}.deb)
+          f=$(ls built/*/easystroke_*-[0-9]${system}_${arch}.deb)
           echo "testing $f"
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "./$f" xvfb xauth dbus > apt.log
@@ -118,5 +118,5 @@ jobs:
           tag=easystroke
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" *.deb SHA256SUMS --target "$GITHUB_SHA" --latest=false \
-            --title "Easystroke 0.6.0 for Debian 13 and Ubuntu 26.04 (X11)" \
-            --notes "Easystroke 0.6.0 (github.com/thjaeger/easystroke, ISC licence), changed to build on current systems (tools/easystroke). X11 desktops only. Install with: sudo apt install ./easystroke_0.6.0-2debian13_amd64.deb (or the package for your system)."
+            --title "Easystroke 0.6.0 for Debian 13, Ubuntu 24.04 and Ubuntu 26.04 (X11)" \
+            --notes "Easystroke 0.6.0 (github.com/thjaeger/easystroke, ISC licence), changed to build on current systems (tools/easystroke). X11 desktops only. Install with: sudo apt install ./easystroke_0.6.0-4debian13_amd64.deb (or the package for your system)."

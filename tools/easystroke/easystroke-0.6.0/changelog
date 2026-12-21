@@ -1,3 +1,7 @@
+2026-12-21 Release 0.6.0-4 (Jacob Ross)
+	* The gesture button is the right button by default (was the middle one).
+	* Packages for Ubuntu 24.04 too.
+
 2026-12-21 Release 0.6.0-3 (Jacob Ross)
 	* Record keystroke works on desktops that start in Wayland (Ubuntu 24.04):
 	  the window always uses X11, and the key recorder takes the keyboard focus.

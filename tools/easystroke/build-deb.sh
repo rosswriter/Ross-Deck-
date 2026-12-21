@@ -1,5 +1,5 @@
 #!/bin/bash
-# Easystroke (X11 mouse, pen and touch gestures) as a .deb for the system this runs on: Debian 13 or Ubuntu 26.04,
+# Easystroke (X11 mouse, pen and touch gestures) as a .deb for the system this runs on: Debian 13, Ubuntu 24.04 or Ubuntu 26.04,
 # ARM64 or AMD64. Built by .github/workflows/easystroke.yml; the packages go in ./output.
 #
 # Boost's serialization library (which saves your gestures) is built into the program, so a Boost upgrade on either
@@ -14,7 +14,7 @@ case $ID in
   ubuntu) system="ubuntu${VERSION_ID}" ;;
   *) system=$ID ;;
 esac
-version="${upstream}-3${system}"
+version="${upstream}-4${system}"
 arch=$(dpkg --print-architecture)
 out=$here/output
 work=$(mktemp -d)
