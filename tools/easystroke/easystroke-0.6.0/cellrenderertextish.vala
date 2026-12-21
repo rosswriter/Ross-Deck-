@@ -71,6 +71,10 @@ class CellEditableAccel : Gtk.EventBox, Gtk.CellEditable {
 
 	protected virtual void start_editing(Gdk.Event? event) {
 		Gtk.grab_add(this);
+		// Take the keyboard focus too, so the keypress reaches us even where
+		// the keyboard grab is refused.
+		set_can_focus(true);
+		grab_focus();
 		Gdk.keyboard_grab(get_window(), false, event != null ? event.get_time() : Gdk.CURRENT_TIME);
 
 /*

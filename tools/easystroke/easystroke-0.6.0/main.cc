@@ -497,6 +497,11 @@ App::~App() {
 }
 
 int main(int argc, char **argv) {
+	// Easystroke is an X11 program throughout (it talks to the X server for
+	// gestures, keys and windows). On a Wayland desktop GTK would otherwise put
+	// its own window on Wayland, where the key recorder's keyboard grab does
+	// nothing and "Key combination..." never receives the keypress.
+	gdk_set_allowed_backends("x11");
 	if (0) {
 		RStroke trefoil = Stroke::trefoil();
 		trefoil->draw_svg("easystroke.svg");

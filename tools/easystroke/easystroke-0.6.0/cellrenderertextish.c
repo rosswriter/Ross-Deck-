@@ -637,6 +637,11 @@ static void cell_editable_accel_real_start_editing (CellEditableAccel* self, Gdk
 	GdkWindow* _tmp4_ = NULL;
 	guint32 _tmp5_;
 	gtk_grab_add ((GtkWidget*) self);
+	/* Take the keyboard focus too, so the keypress reaches us even where the
+	 * keyboard grab below is refused (another program holds a grab, or a
+	 * non-X11 display). */
+	gtk_widget_set_can_focus ((GtkWidget*) self, TRUE);
+	gtk_widget_grab_focus ((GtkWidget*) self);
 	_tmp1_ = event;
 	if (_tmp1_ != NULL) {
 		GdkEvent* _tmp2_;

@@ -1,3 +1,7 @@
+2026-12-21 Release 0.6.0-3 (Jacob Ross)
+	* Record keystroke works on desktops that start in Wayland (Ubuntu 24.04):
+	  the window always uses X11, and the key recorder takes the keyboard focus.
+
 2013-03-27 Release 0.6.0
 	* Update easystroke to gtk3
 	* Refactor event handling code
