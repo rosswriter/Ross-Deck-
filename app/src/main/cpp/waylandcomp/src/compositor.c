@@ -3545,6 +3545,7 @@ struct relative_pointer {
 static struct wl_list g_relative_pointers;
 
 static double g_ptr_x, g_ptr_y;
+static double g_gesture_x = -1, g_gesture_y = -1;
 static int g_ptr_known;
 static double g_raw_x, g_raw_y;
 static int g_raw_valid;
@@ -3986,6 +3987,16 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
 
     if (k && k->is_lock) {
         target = k->surface;
+        /* KDE locks the pointer and draws its own cursor from these movements; follow them so a
+         * gesture's stroke has a shape. */
+        int w, h;
+        scene_size(&w, &h);
+        if (g_gesture_x < 0) { g_gesture_x = w / 2.0; g_gesture_y = h / 2.0; }
+        g_gesture_x += dx; g_gesture_y += dy;
+        if (g_gesture_x < 0) g_gesture_x = 0;
+        if (g_gesture_y < 0) g_gesture_y = 0;
+        if (g_gesture_x > w - 1) g_gesture_x = w - 1;
+        if (g_gesture_y > h - 1) g_gesture_y = h - 1;
     } else {
         if (relative) {
             int w, h;
@@ -3998,6 +4009,7 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
         }
         if (k) confine_clamp(k, &x, &y);
         g_ptr_x = x; g_ptr_y = y;
+        g_gesture_x = x; g_gesture_y = y;
         g_ptr_known = 1;
         if (relative && !button && (dx != 0.0 || dy != 0.0)) {
             int ow, oh;
@@ -4590,7 +4602,7 @@ static void gesture_button(uint32_t evdev, int pressed) {
 }
 static void gesture_key(uint32_t evdev, int pressed) { key_event(evdev, pressed); }
 static void gesture_axis(int vertical120, int horizontal120) { axis_event(vertical120, horizontal120, 0); }
-static void gesture_pointer(double *x, double *y) { *x = g_ptr_x; *y = g_ptr_y; }
+static void gesture_pointer(double *x, double *y) { *x = g_gesture_x; *y = g_gesture_y; }
 static void gesture_size(int *w, int *h) { scene_size(w, h); }
 static uint32_t gesture_modifiers(void) { return g_mods_depressed; }
 static const struct rd_gesture_ops g_gesture_ops = {

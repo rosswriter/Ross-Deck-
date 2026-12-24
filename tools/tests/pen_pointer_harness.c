@@ -33,6 +33,7 @@ static struct wl_display *g_display;
 static struct constraint *g_active_constraint;
 static struct surface *g_desktop, *g_grab, *g_key_target, *g_ime_click;
 static double g_ptr_x, g_ptr_y, g_raw_x, g_raw_y;
+static double g_gesture_x = -1, g_gesture_y = -1;
 static int g_ptr_known, g_raw_valid;
 static atomic_int g_cursor_composite;
 
