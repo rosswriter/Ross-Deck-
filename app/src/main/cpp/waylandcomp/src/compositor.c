@@ -30,6 +30,7 @@
 #include "droiddeck-refresh-v1-server-protocol.h"
 #include "presentation-time-server-protocol.h"
 #include "pointer-constraints-unstable-v1-server-protocol.h"
+#include "rossdesk_gestures.h"
 #include "relative-pointer-unstable-v1-server-protocol.h"
 #include "vk_present.h"
 #include "framegen_bridge.h"
@@ -4583,6 +4584,19 @@ static void output_resized(void) {
     wl_display_flush_clients(g_display);
 }
 
+static void gesture_button(uint32_t evdev, int pressed) {
+    if (pressed) pointer_input(0, 0, 1, evdev, 1);
+    else pointer_button(evdev, 0);
+}
+static void gesture_key(uint32_t evdev, int pressed) { key_event(evdev, pressed); }
+static void gesture_axis(int vertical120, int horizontal120) { axis_event(vertical120, horizontal120, 0); }
+static void gesture_pointer(double *x, double *y) { *x = g_ptr_x; *y = g_ptr_y; }
+static void gesture_size(int *w, int *h) { scene_size(w, h); }
+static uint32_t gesture_modifiers(void) { return g_mods_depressed; }
+static const struct rd_gesture_ops g_gesture_ops = {
+    gesture_button, gesture_key, gesture_axis, gesture_pointer, gesture_size, gesture_modifiers,
+};
+
 static void dispatch_input(int fd, int remaining) {
     struct input_msg m;
     int vsync = 0;
@@ -4594,11 +4608,11 @@ static void dispatch_input(int fd, int remaining) {
         if (remaining > 0) --remaining;
         switch (m.type) {
         case 1: deliver_key(&m); break;
-        case 2: pointer_event(m.p1, m.p2, 0, 0); break;
-        case 3: pointer_button(m.p1, m.p2); break;
+        case 2: pointer_event(m.p1, m.p2, 0, 0); rd_gestures_motion(); break;
+        case 3: if (!rd_gestures_button((uint32_t)m.p1, m.p2)) pointer_button(m.p1, m.p2); break;
         case 4: scroll_event(m.p1); break;
         case 5: vsync = 1; vsync_ns = ((int64_t)m.p1 << 32) | (uint32_t)m.p2; break;
-        case 6: pointer_delta(m.p1 / 256.0, m.p2 / 256.0); break;
+        case 6: pointer_delta(m.p1 / 256.0, m.p2 / 256.0); rd_gestures_motion(); break;
         case 7: deliver_touch(&m); break;
         case 8: output_resized(); break;
         case 9:
@@ -5034,6 +5048,7 @@ int droiddeck_wayland_run(void) {
         WLOGE("input pipe creation failed");
     }
     start_test_input(wl_display_get_event_loop(display));
+    rd_gestures_init(wl_display_get_event_loop(display), rt, &g_gesture_ops);
     if ((g_stats_timer = wl_event_loop_add_timer(wl_display_get_event_loop(display), on_stats_timer, NULL)))
         wl_event_source_timer_update(g_stats_timer, 10000);
 

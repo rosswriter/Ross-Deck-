@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Mouse gestures
+Exec=/usr/local/bin/rossdesk-gestures
+OnlyShowIn=KDE;
+NoDisplay=true

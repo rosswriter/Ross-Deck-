@@ -1,0 +1,10 @@
+#!/bin/sh
+# RossDesk: mouse gestures on the KDE Plasma and LXQt desktops, with WeazyStroke (eswl-daemon) when it is installed.
+# The mouse reaches these desktops through RossDesk's display, which lends WeazyStroke the right button. The X11
+# desktops use Easystroke instead, so their gestures are brought in here each time.
+command -v eswl-daemon >/dev/null 2>&1 || exit 0
+[ -S /run/droiddeck/rossdesk-gestures ] || exit 0
+for f in "$HOME/.easystroke/actions-0.5.6" "$HOME/.config/easystroke/actions-0.5.6"; do
+  [ -f "$f" ] && eswl-import-easystroke --quiet --from "$f" >/dev/null 2>&1
+done
+exec eswl-daemon --overlay --tray

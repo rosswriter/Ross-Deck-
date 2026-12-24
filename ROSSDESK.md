@@ -54,6 +54,11 @@ with them or with Valve, and its changes are not DroidDeck's: report problems wi
    - LXQt runs on labwc, as DroidDeck's own desktop did before KDE. The first time you choose it, it isn't
      installed yet: you get Plasma with a terminal installing LXQt with apt (from Ubuntu's own packages); sign in
      again afterwards.
+   - Mouse gestures: the X11 desktops use Easystroke. KDE Plasma and LXQt get the mouse through the app's own
+     display, so Linux has no mouse device there; instead the display lends the right button to WeazyStroke
+     (1.2.0 or later) over `/run/droiddeck/rossdesk-gestures` (`rossdesk_gestures.c`). A stroke runs its action; a
+     click, or a press held still, goes to the desktop as usual. `rossdesk-gestures` starts it on both desktops when
+     it is installed, after bringing in the gestures from Easystroke.
 
 ## Licence
 

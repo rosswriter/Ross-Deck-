@@ -19,6 +19,7 @@ add_library(droiddeckwayland SHARED
         src/wl_toplevel_icon.c
         src/wl_single_pixel.c
         src/wl_color_mgmt.c
+        src/rossdesk_gestures.c
         src/hdr_compose.c
         src/blend_pass.c
         src/gpu_busy.c

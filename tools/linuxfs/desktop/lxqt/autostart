@@ -15,3 +15,5 @@ run lxqt-panel lxqt-panel
 # Android's clipboard and the Android keyboard's typing (DroidDeck starts these on KDE only)
 run clipboard /usr/local/bin/droiddeck-desktop-clipboard
 [ -x /usr/lib/xdg-desktop-portal-wlr ] && /usr/lib/xdg-desktop-portal-wlr >/dev/null 2>&1 &
+# Mouse gestures, when WeazyStroke is installed
+run gestures /usr/local/bin/rossdesk-gestures
