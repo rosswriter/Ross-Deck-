@@ -72,6 +72,8 @@ static void send_toplevel_configure(struct surface *s) { (void)s; resizes++; }
 #define stream_take(...) ((void)0)
 #define stream_forget_all(...) ((void)0)
 #define pointer_delta(...) ((void)0)
+#define rd_gestures_motion() ((void)0)
+#define rd_gestures_button(...) 0
 #define deliver_touch(m) ((void)0)
 #define deliver_pen(m) ((void)0)
 #define deliver_pointer(m) (pointers++)
